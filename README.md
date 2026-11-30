@@ -8,7 +8,7 @@
 
 Nginx · MySQL 8.0 · PHP 8.3+ · phpMyAdmin · Mailpit
 
-Release: `v2.8.4`
+Release: `v2.8.5`
 
 ![Sites](./dashboard/dashboard1.png)
 
