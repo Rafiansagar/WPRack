@@ -1,283 +1,341 @@
+<div align="center">
+
 # localhost-wp
+
+**A portable WordPress development stack for Windows: start the servers, create sites and catch mail and errors from one real-time runner.**
+
+**Nothing gets installed on your PC.** No installer, no services, no admin rights: everything runs from this one folder.
+
+Nginx · MySQL 8.0 · PHP 8.3+ · phpMyAdmin · Mailpit
 
 Release: `v2.8.4`
 
-A self-contained local WordPress development stack for Windows — Nginx · MySQL 8.0 · PHP 8.5.12 · phpMyAdmin — managed through a GUI control panel.
+![Sites](./dashboard/dashboard1.png)
+
+</div>
 
 ---
 
-## Requirements
+## Contents
 
-- **Windows 10 or later**
-- **PowerShell** (built into Windows, no extra install needed)
+- [Why localhost-wp](#why-localhost-wp)
+- [Quick start](#quick-start)
+- [Everyday use](#everyday-use)
+- [Addresses and logins](#addresses-and-logins)
+- [Features](#features)
+  - [Sites](#sites) · [Mail catcher](#mail-catcher) · [Error catcher](#error-catcher) · [Network catcher](#network-catcher) · [PHP & MySQL settings](#php--mysql-settings) · [Desktop app](#desktop-app)
+- [Troubleshooting](#troubleshooting)
+- [Under the hood](#under-the-hood)
+- [Screenshots](#screenshots)
 
 ---
 
-## Getting Started
+## Why localhost-wp
 
-### 1. Clone the repository
+| | |
+|---|---|
+| **Nothing installed on your PC** | No installer, no Windows services, no admin rights. Nginx, MySQL, PHP, phpMyAdmin, Mailpit and the app itself all run from this one folder, with your sites and databases. Copy it to another drive or PC, or delete it to remove the stack.¹ |
+| **One click per job** | Start and stop the stack, create a site, back up databases, all from the app. No terminal. |
+| **Safe for live copies** | Every email your sites send is caught locally, so a copy of a live site can't mail real customers. |
+| **See what's wrong** | PHP errors and outgoing HTTP calls from every site are collected, grouped and linked to the code. |
+| **Fast** | OPcache, PHP workers and MySQL cache are adjustable from the app, with live numbers. |
 
-```
-git clone <repo-url> localhost-wp
-```
+¹ Outside the folder the app keeps only a Start menu shortcut (Windows needs it to show notifications), and a sign-in entry if you turn on **Open localhost-wp when I sign in to Windows**.
 
-### 2. Launch the control panel
+**Requirements:** Windows 10 or later, nothing else. PowerShell is already part of Windows, and you don't need to install PHP, MySQL, XAMPP, Node or anything else first.
 
-Double-click **`control-panel.bat`** in the project root.
+---
 
-**First run (no binaries yet):**
-The control panel detects that the stack has not been set up and shows a **Run setup** button. Click it, pick the PHP version (any Windows build from 8.3.0 up, 8.3.31 preselected), and setup downloads and configures everything, with progress in the activity log.
+## Quick start
 
-**Every run after that:**
-The control panel opens directly into the normal interface. No setup prompt.
+1. **Get the code**
 
-### Control Panel window (Electron, portable)
+   ```
+   git clone https://github.com/Rafiansagar/localhost-wp.git
+   ```
 
-The Control Panel opens in its own window with a tray icon, run by a portable Electron in `electron\` (nothing is installed). The first `control-panel.bat` run downloads it (setup does too); if that fails the bat falls back to an Edge app window.
+2. **Open the app.** Double-click **`control-panel.bat`**.
 
-After that you don't need the bat. Any of these opens the Control Panel directly:
+3. **Run setup.** On first run the app shows **Run setup**. Pick a PHP version (8.3.31 is preselected) and it downloads and configures Nginx, MySQL, PHP, phpMyAdmin, Mailpit and the app's own window. Progress shows in the Activity log.
 
-- `localhost-wp.lnk`, the shortcut in the stack folder (with the app icon)
-- `electron\localhost-wp.exe` (Electron, renamed; its `resources\app` loads `dashboard\electron\main.js`)
-- a taskbar pin: right-click the open window's taskbar button, **Pin to taskbar**. Each stack pins separately, named after its folder.
+4. **Start the stack** and click **New site**. Your WordPress site opens at `http://localhost:9001`.
 
-The shortcut holds absolute paths. After moving a stack folder, run `get-electron.ps1` (below) to recreate it, and re-pin.
+After the first run you don't need the bat: use `localhost-wp.lnk` in the folder, the Start menu entry, or pin the window to the taskbar.
 
-- Closing the window hides it to the tray. The tray menu starts or stops the stack (the Stop items show only while something runs), opens phpMyAdmin and the mail inbox while the stack is up, and **Quit** leaves the stack running.
-- Each stack folder is its own app: its Electron profile lives in `electron\userdata`, so two stacks (say `F:\localhost-wp-8.5` and `E:\localhost-wp`) never share a window. Launching the same stack again brings its window back.
-- The window title shows the stack folder.
-- The tray icon shows the stack state with a dot: green when everything runs, amber while busy or partly up, no dot when stopped.
-- Long jobs (setup, new site) fill the taskbar button with their progress. When a job ends while the window is hidden or in the background, a notification says how it went; clicking it opens the window.
-- When Windows shuts down, restarts or signs out with the stack running, the app stops it gracefully first (no backup) so MySQL closes its files cleanly. What happened is written to `logs\shutdown.log`.
-- Each site's **⋯** menu has **Open in VS Code** (opens `sites\<name>\public`) when VS Code is installed.
-- Notifications are Windows toasts. Windows shows a desktop app's toasts only when a Start Menu shortcut carries the app's ID, so the app keeps one named after the stack folder (for example `localhost-wp - E localhost-wp`); it also starts the app from Start. If a toast cannot be shown, a tray balloon is used instead.
-- The app checks GitHub for a newer release every few hours. A new version gets one notification, and the tray menu links to its release page until you update.
+---
 
-To add Electron to a stack that is already set up:
+## Everyday use
 
-```
-powershell -ExecutionPolicy Bypass -File scripts\helper\get-electron.ps1
-```
+| Where | What you do there |
+|---|---|
+| **Sites** | Create, open, back up and delete sites. Each site has its own page with Overview, Errors and Network tabs. |
+| **Errors** | Every PHP error from every site, grouped, with stack traces and **Open in VS Code**. |
+| **Mail** | The caught-mail inbox, and the mail catcher's on/off switch. |
+| **Network** | Every internet call your sites make, how long it took, and blocking. |
+| **Stack** | Services, live PHP and OPcache numbers, database login, addresses and folders. |
+| **Settings** | General, Stack, PHP & MySQL, and Notifications. |
 
-The download is checked against the release's SHA-256 list. Change `electron.version` in `versions.json` and run it again to upgrade.
+The tray icon starts and stops the stack, opens phpMyAdmin and the inbox, and shows the state: green when everything runs, amber while busy, no dot when stopped.
 
-### Several stacks on one PC
+---
 
-Stacks share the same ports (80, 1025, 3307, 8025, 8080, 9000, 9001+), so one runs at a time.
+## Addresses and logins
 
-- Each dashboard takes its own port: `7070`, or the next free one if another stack's dashboard is open.
-- Services count as this stack's only when their `.exe` lives in this folder. Another stack's MySQL or Nginx is never shown as running here, and **Stop** never touches it.
-- While another stack is running, the dashboard names its folder and **Start** refuses until it is stopped from its own Control Panel.
+| What | Address |
+|---|---|
+| Your sites | `http://localhost:9001`, `9002`, … one port per site |
+| Static sites | `http://localhost/sites/<folder>/` (plain HTML, CSS and JS in `sites\<folder>`) |
+| phpMyAdmin | `http://localhost:8080` |
+| Mail inbox | `http://localhost:8025` (SMTP `127.0.0.1:1025`) |
+| MySQL | `127.0.0.1:3307`, user `root`, no password |
+| PHP FastCGI | `127.0.0.1:9000` |
+| The app | `http://localhost:7070` (or the next free port) |
+
+**Settings > Stack > Open site links using** switches links between `localhost` and this PC's network address, handy for testing on a phone.
+
+---
+
+## Features
+
+### Sites
+
+- **New site** creates the database, installs WordPress, writes `wp-config.php` and an Nginx vhost, and picks the next free port.
+- One copy of WordPress (`_wordpress-latest.zip`) is kept and reused for a day, so most new sites need no internet and install in seconds. Downloads are tried 3 times and checked before use.
+- If a new site fails, it removes what it created so you can try the same name again. A name that is already a folder in `sites` (a site or a static site) is refused.
+- **Backups:** databases are backed up when you stop the stack (or ask each time, set in **Settings**), and on demand per site. They go to `sites\<site>\sql\`, keeping the latest two.
 
 ### Mail catcher
 
-Every email your sites send (password resets, contact forms, WooCommerce orders) lands in a local inbox instead of going out, so nothing reaches real people while you test, even on a copy of a live site.
+Every email your sites send (password resets, contact forms, WooCommerce orders) lands in a local [Mailpit](https://mailpit.axllent.org) inbox instead of going out.
 
-- It is [Mailpit](https://mailpit.axllent.org), one portable `mailpit.exe` in `mailpit\`. Setup downloads it; on an older stack the next **Start stack** does. Its version is `mailpit.version` in `versions.json`.
-- It starts and stops with the stack: mail in on `127.0.0.1:1025`, inbox at **http://localhost:8025**.
-- Open it with the **Mail** button next to phpMyAdmin (it shows how many are unread) or **Mail inbox** in the tray. **Stack info** lists its address and version.
-- Each new email pops up a Windows notification with its sender and subject (or "3 new emails" when several arrive together); clicking it opens the inbox. Mail already there when the app starts does not pop up.
-- No plugin and no change to the sites: `php.ini` sends PHP's mail to the catcher (`SMTP = 127.0.0.1`, `smtp_port = 1025`).
-- `scripts\php\mail-catcher.php`, loaded before every request (see [What runs before every request](#what-runs-before-every-request)), makes sure nothing slips out:
-  - **SMTP plugins** set to send through Gmail, SendGrid, Brevo and the like are switched to PHP mail with their own constants: `WPMS_ON` / `WPMS_MAILER` (WP Mail SMTP) and `EASY_WP_SMTP_ON` / `EASY_WP_SMTP_MAILER` (Easy WP SMTP). Their settings pages show the mailer as set by a constant; nothing is saved to the database, so the site's real settings stay as they are.
-  - Any other plugin that switches WordPress's mailer to SMTP is switched back to PHP mail just before sending.
-  - WordPress sends from `wordpress@<site host>`, and for a site on `localhost` it rejects that address itself (no dot). It becomes `wordpress@localhost.test` in that one case; a From address a site or plugin sets is kept.
-- Not covered: plugins that replace WordPress's mail function and call a web API themselves (Post SMTP, FluentSMTP with an API mailer). Deactivate those on local copies, or set their mailer to PHP / Default.
-- Caught mail is kept in `mailpit\mailpit.db` between restarts; delete it from the inbox page.
+- Works without a plugin: PHP's mail goes to the catcher, and SMTP plugins such as WP Mail SMTP and Easy WP SMTP are switched to it without touching their saved settings.
+- New mail pops up a Windows notification; clicking it opens the inbox.
+- Turn it off on the **Mail** page, or from the tray, and your sites send mail the normal way again.
 
-**Turning it off.** The **Mail catcher** panel on **Stack info** has a **Turn off / Turn on** button, and the tray menu has a **Mail catcher** checkbox; both ask first. Off means the stack leaves mail completely alone:
+<details>
+<summary>How it works, and what it can't catch</summary>
 
-- Mailpit does not run (and is not downloaded on a stack that never had it).
-- `php.ini` gets PHP's defaults back (`SMTP = localhost`, `smtp_port = 25`) and `mail-catcher.php` is no longer loaded, so SMTP plugins send with their own settings again, to real addresses.
-- Mail already in the inbox is kept for when it is turned back on.
+- `php.ini` points PHP's mail at `127.0.0.1:1025`. `scripts\php\mail-catcher.php`, loaded before every request, forces WP Mail SMTP (`WPMS_ON` / `WPMS_MAILER`) and Easy WP SMTP (`EASY_WP_SMTP_ON` / `EASY_WP_SMTP_MAILER`) to PHP mail through their own constants, and switches any other SMTP mailer back to PHP mail just before sending.
+- A site on `localhost` sends from `wordpress@localhost.test`, because WordPress rejects `wordpress@localhost`. A From address set by a site or plugin is kept.
+- **Not caught:** plugins that send through a web API themselves (Post SMTP, FluentSMTP with an API mailer). Set their mailer to PHP / Default on local copies.
+- Turning it off restores PHP's defaults (`SMTP = localhost`, `smtp_port = 25`) and stops loading `mail-catcher.php`. PHP restarts for about a second. The choice is kept in `config\mail-catcher.txt`.
+- Mail is kept in `mailpit\mailpit.db` between restarts. Mailpit's version is `mailpit.version` in `versions.json`.
 
-PHP reads `php.ini` only when it starts, so switching while the stack runs restarts PHP for about a second; MySQL and Nginx keep running. With the stack stopped, the choice applies at the next start. It is remembered per stack in `config\mail-catcher.txt` (on unless that file says `off`).
+</details>
 
 ### Error catcher
 
-Every PHP error your sites report is collected in one place: **Errors** in the sidebar, and an **Errors** tab on each site's page.
+Every PHP error from every site, in one place: **Errors** in the sidebar, and an **Errors** tab on each site.
 
-- Errors are grouped: the same message from the same file and line is one row, with how many times it happened, in how many requests, and when it was first and last seen. Fatal errors (including uncaught exceptions, with their stack trace) are marked red, warnings amber.
-- Click a row for the details: the stack trace, the request that caused it (click to open it again), and **Open in VS Code**, which opens the file at that line. Without VS Code, **Show the file** selects it in Explorer.
-- Filter by Fatal, Warnings, Notices or Deprecated, and by site. **Mark all as read** and **Clear** work for the list you are looking at.
-- New fatal errors show as a red count on **Errors** in the sidebar and as "1 fatal" on the site's row in **Sites**. Each site's **Overview** has an **Errors** card with its counts and latest errors; its **Debugging** card keeps the raw `debug.log` and Nginx error log under **Log files**.
-- **Alerts** pop up the moment an error is caught: the app watches `logs\errors` and reads only what was added. **Settings > Notifications** picks the level: Off, Fatal only (the default), Fatal and warnings, or Everything. A fatal error stays on screen until you close it, with a sound; a warning shows briefly; notices and deprecations are silent. The same error alerts at most once in 10 minutes, errors arriving together make one alert, and nothing pops up while that error list is on screen. Clicking an alert opens the error. A site's **Errors** tab can mute its alerts (its errors are still caught), kept in `config\error-alerts-muted.json`.
-- It only watches. PHP's own handling goes on unchanged, so `debug.log`, errors shown on the page and WordPress's "critical error" page behave exactly as before. It records what PHP reports: with **Debug mode** off WordPress leaves out notices and deprecations, and anything silenced with `@` is not recorded.
-- Stored per site in `logs\errors\<site>.jsonl` (moved to `<site>.old.jsonl` at 4 MB). The **Errors** page has an on/off switch; it applies to the next request, no restart. It is remembered in `config\error-catcher.txt` (on unless that file says `off`).
+- Grouped by message, file and line, with how often and when. Fatal errors are red, warnings amber.
+- Click a row for the stack trace, the request that caused it, and **Open in VS Code** at that line.
+- Alerts pop up as errors are caught. **Settings > Notifications** picks the level (Fatal only by default), and a site's **Errors** tab can mute its alerts.
+
+<details>
+<summary>Details</summary>
+
+- It only watches. `debug.log`, on-page errors and WordPress's "critical error" page behave as before. With **Debug mode** off, WordPress hides notices and deprecations, so they aren't recorded; neither is anything silenced with `@`.
+- The same error alerts at most once in 10 minutes, and nothing pops up while that error list is on screen. A fatal alert stays until closed, with a sound.
+- Stored per site in `logs\errors\<site>.jsonl` (rolled to `.old.jsonl` at 4 MB). On/off is kept in `config\error-catcher.txt` and applies to the next request.
+
+</details>
 
 ### Network catcher
 
-Every call your sites make to the internet through WordPress (update checks, licence checks, APIs, remote fonts) is recorded: **Network** in the sidebar, and a **Network** tab on each site's page.
+Every call your sites make to the internet through WordPress (update checks, licence checks, APIs, remote fonts): **Network** in the sidebar, and a **Network** tab on each site.
 
-- **Calls** lists each one: status (or Failed / Timeout / Blocked), method, host and path, how long it took (amber from 2 s), size, and the plugin or theme that made it. Click a call for the full address, the result, the page it happened on, and **Block** for its host. Filter by Slow, Failed or Blocked, and by site; local calls (WP-Cron, the site calling itself) are hidden unless you show them.
-- **Hosts** has one row per host: calls, average and slowest time, failures, which sites and plugins use it, and **Block / Unblock**.
-- **Blocking** has three modes. **Log only** (the default) blocks nothing except hosts you block yourself. **Block slow hosts** blocks a host for an hour once a call to it takes 5 s or more or times out. **Block all external** works as if this PC were offline. A blocked call fails at once with a WordPress error, so the page no longer waits on it. Calls to this PC, private addresses and the site itself are never blocked.
-- Sites with slow or failed calls in the last hour show "2 slow" in **Sites**, and the count shows on **Network** in the sidebar.
-- Values in addresses that look like secrets (`key=`, `token=`, `license=`, ...) are masked before anything is written.
-- It sees calls made through WordPress's HTTP API (`wp_remote_get`, `wp_remote_post`, ...), which is what core, plugins and themes use. Code that calls cURL or `file_get_contents` directly is not seen.
-- Stored per site in `logs\network\<site>.jsonl` (moved to `<site>.old.jsonl` at 4 MB). The blocking rules are in `config\network-rules.json`. The **Network** page has an on/off switch, remembered in `config\network-catcher.txt`.
+- **Calls** shows each request: status, time (amber from 2 s), size, and the plugin or theme that made it.
+- **Hosts** groups them per host, with average and slowest times.
+- **Blocking:** *Log only* (default), *Block slow hosts* (an hour, after a 5 s call or a timeout), or *Block all external* (as if offline). A blocked call fails at once, so the page stops waiting on it.
 
-### What runs before every request
+<details>
+<summary>Details</summary>
 
-`php.ini`'s `auto_prepend_file` loads `scripts\php\localhost-wp.php` before every PHP request. It loads `error-catcher.php`, `mail-catcher.php` and `network-catcher.php`, each unless its `config\<name>.txt` says `off`. Those files are read on every request, so switching a catcher on or off needs no PHP restart. **Start stack** points `php.ini` at it (`scripts\helper\ensure-mail.ps1`), and leaves an `auto_prepend_file` of your own alone.
+- Calls to this PC, private addresses and the site itself are never blocked. Local calls (WP-Cron, the site calling itself) are hidden unless you show them.
+- Values that look like secrets (`key=`, `token=`, `license=`, …) are masked before anything is written.
+- It sees WordPress's HTTP API (`wp_remote_get`, `wp_remote_post`, …), which core, plugins and themes use. Direct cURL or `file_get_contents` calls aren't seen.
+- Stored per site in `logs\network\<site>.jsonl`. Rules are in `config\network-rules.json`, on/off in `config\network-catcher.txt`.
 
-It also answers the Stack page's live OPcache numbers (`?__localhost_wp=status` on any PHP page, only for requests from this PC); everyone else gets the page as usual.
+</details>
 
 ### PHP & MySQL settings
 
-The **Stack** page's **PHP & MySQL** card shows the values in effect and changes them: OPcache on or off, keeping its cache after a restart, its memory and file limit, the number of PHP workers, PHP's memory limit, upload size and execution time, and MySQL's cache (`innodb_buffer_pool_size`).
+Change them in **Settings > PHP & MySQL**; see the live numbers on the **Stack** page.
 
-- Nothing is changed by default. Every setting shows the stack's own value from `php.ini`, `my.ini` and `start-php.ps1` (4 workers) until someone changes it.
-- A fresh setup gives: OPcache off, 4 PHP workers, PHP's own memory limit (128M) and execution time (30 s), 64M uploads (PHP and Nginx), and a 128M MySQL cache.
-- Only a changed setting is saved, in `config\php-tuning.json`. Picking the stack's own value again, or **Reset**, removes it.
-- `php.ini` and `my.ini` are never edited for these, so setup and PHP version switches don't undo them:
-  - PHP reads the changed values from `config\php-ini\localhost-wp.ini` after `php.ini` (`PHP_INI_SCAN_DIR`, set by `start-php.ps1` for PHP only).
-  - MySQL gets `--innodb-buffer-pool-size` when it starts, and the new size live (`SET GLOBAL`) while it runs.
-  - The upload size also sets Nginx's `client_max_body_size` in `nginx.conf`; Reset puts setup's 64M back.
-- A PHP change restarts PHP for about a second; MySQL and Nginx keep running. With the stack stopped, changes apply at the next start.
-- Turning OPcache on here also makes PHP check files for changes on every request (`opcache.revalidate_freq=0`), so code edits show at once.
-- **Keep cache after restart** (`opcache.file_cache`) saves every compiled file in the `opcache-cache` folder. After a PHP restart, a page loads them from there instead of compiling again; files changed since are compiled fresh. **Clear cache** and turning it off empty the folder. It stays in memory as before, so only the first load after a restart gets faster.
-- Live numbers while the stack runs: PHP workers busy (open connections from Nginx to PHP), and OPcache's memory and files, with **Clear cache**. When every worker is busy, new requests wait in line, and Nginx answers 504 after 60 seconds.
-- Windows Defender scans every PHP file as it is read, which slows first loads. Excluding the stack folder in **Windows Security > Virus & threat protection > Exclusions** helps; it needs admin rights, so localhost-wp doesn't do it.
+| Setting | What it does |
+|---|---|
+| OPcache | Keeps compiled PHP in memory, so pages load much faster. Code edits still show at once. |
+| Keep cache after restart | Saves compiled files in `opcache-cache`, so the first page after a restart is faster too. |
+| OPcache memory / max files | Room for the cache, shared by all sites. |
+| PHP workers | Requests PHP handles at once. When all are busy, requests wait, and Nginx gives a 504 after 60 s. |
+| Memory limit, upload size, execution time | PHP's `memory_limit`, `upload_max_filesize` / `post_max_size` (and Nginx's body limit), `max_execution_time`. |
+| MySQL cache | `innodb_buffer_pool_size`, changed live without a restart. |
 
-Nginx's error logs go to real files: `nginx\logs\error.log`, and phpMyAdmin's to `logs\nginx\phpmyadmin-error.log`. Stacks set up earlier wrote them to a file named `nginx\off`; **Start stack** fixes that.
+Nothing is changed by default: each setting shows the stack's own value until you change it, and **Reset** puts it back. A PHP change restarts PHP for about a second.
+
+<details>
+<summary>How the settings are applied</summary>
+
+- A fresh setup gives: OPcache off, 4 workers, memory limit 128M, execution time 30 s, uploads 64M, MySQL cache 128M.
+- Only changed settings are saved, in `config\php-tuning.json`. `php.ini` and `my.ini` are never edited, so setup and PHP version switches don't undo them.
+- PHP reads them from `config\php-ini\localhost-wp.ini` after `php.ini` (`PHP_INI_SCAN_DIR`, set by `start-php.ps1`). MySQL gets `--innodb-buffer-pool-size` at start and `SET GLOBAL` while running. The upload size also sets Nginx's `client_max_body_size`.
+- OPcache turned on here checks files for changes on every request (`opcache.revalidate_freq=0`). **Clear cache** empties memory and the `opcache-cache` folder.
+
+</details>
+
+### Desktop app
+
+The app is a portable Electron window (in `electron\`, nothing installed) with a tray icon.
+
+- Closing the window hides it to the tray; **Quit** leaves the stack running.
+- Long jobs show progress on the taskbar button, and a notification when they finish in the background.
+- When Windows shuts down with the stack running, the app stops it cleanly first (logged in `logs\shutdown.log`).
+- It checks GitHub for new releases every few hours.
+- Each site's **⋯** menu has **Open in VS Code** when VS Code is installed.
+
+<details>
+<summary>Shortcuts, several stacks, and Electron updates</summary>
+
+- Open the app with `localhost-wp.lnk`, `electron\localhost-wp.exe`, the Start menu entry, or a taskbar pin. Each stack folder is its own app with its own profile (`electron\userdata`) and pin.
+- The shortcut holds absolute paths. After moving the folder, run `get-electron.ps1` again and re-pin.
+- **Several stacks on one PC** share ports, so one runs at a time. Each app takes its own port (7070 or the next free one), only counts services whose `.exe` is in its own folder, and refuses **Start** while another stack runs, naming its folder.
+- If the Electron download fails, `control-panel.bat` falls back to an Edge app window. To add or upgrade Electron (checked against its SHA-256 list; version is `electron.version` in `versions.json`):
+
+  ```
+  powershell -ExecutionPolicy Bypass -File scripts\helper\get-electron.ps1
+  ```
+
+</details>
 
 ---
 
-## What Setup Does
+## Troubleshooting
 
-Setup runs once and handles everything automatically:
+<details>
+<summary><b>A page shows 504 Gateway Time-out</b></summary>
 
-- Downloads and installs Nginx, MySQL, PHP (NTS, the version you picked), phpMyAdmin and the Mailpit mail catcher
-- Configures `php.ini` (extensions, upload limits, mail to the catcher)
-- Configures MySQL (`my.ini`, initializes data directory)
-- Writes Nginx configs (main, phpMyAdmin vhost, WordPress snippet)
-- Configures phpMyAdmin
+Every PHP worker was busy for 60 seconds, usually with slow calls to outside servers. Check the **Stack** page (workers busy) and **Network** (slow hosts). Raise **PHP workers** in Settings, or turn on **Block slow hosts**.
 
-If the binaries already exist, setup skips re-downloading them. To install a different PHP version later, delete `php\` and run setup again.
+</details>
 
-### Versions
+<details>
+<summary><b>The first page load is slow</b></summary>
 
-All versions and download addresses live in **`versions.json`** at the project root; the scripts hold none.
+- After a restart: turn on **OPcache** and **Keep cache after restart**.
+- After a site sat unused for hours: WordPress catches up on update checks and scheduled jobs on that visit. **Network** shows which outside calls it made.
+- Windows Defender scans every PHP file it reads. Excluding the stack folder in **Windows Security > Virus & threat protection > Exclusions** helps (needs admin rights).
+
+</details>
+
+<details>
+<summary><b>New site failed</b></summary>
+
+It cleans up after itself, so try the same name again. A download is retried 3 times; if the internet is down, an older saved copy of WordPress is used when there is one.
+
+</details>
+
+<details>
+<summary><b>Start refuses because another stack is running</b></summary>
+
+Stacks share ports. Stop the other one from its own app (the message names its folder).
+
+</details>
+
+---
+
+## Under the hood
+
+<details>
+<summary><b>What setup does</b></summary>
+
+- Downloads Nginx, MySQL, PHP (NTS, your chosen version), phpMyAdmin, Mailpit and Electron. Existing folders aren't downloaded again; to change PHP, delete `php\` and run setup.
+- Configures `php.ini` (extensions, uploads, mail), `my.ini` and MySQL's data folder, the Nginx configs and phpMyAdmin.
+- To skip download time, extract the packages from the URLs in `versions.json` into `nginx\`, `mysql\`, `php\` and `phpmyadmin\` first.
+
+</details>
+
+<details>
+<summary><b>Versions</b> (<code>versions.json</code>)</summary>
+
+All versions and download addresses live in `versions.json`; the scripts hold none.
 
 | Key | Meaning |
-|-----|---------|
-| `php.default` | PHP version preselected in the setup dialog (`8.3.31`) |
-| `php.min` | Oldest PHP the dialog offers and setup accepts (`8.3.0`) |
-| `nginx` / `mysql` / `phpmyadmin` | Fixed version plus a download URL template (`{v}` = version, `{mm}` = major.minor) |
+|---|---|
+| `php.default` | PHP version preselected in setup (`8.3.31`) |
+| `php.min` | Oldest PHP setup accepts (`8.3.0`) |
+| `nginx`, `mysql`, `phpmyadmin`, `mailpit`, `electron` | Version plus a download URL template (`{v}` = version, `{mm}` = major.minor) |
 
 PHP builds come from windows.php.net: the newest patch of each branch from `releases/`, older ones from `releases/archives/`.
 
-### Optional: manual pre-download
+</details>
 
-To avoid download time during setup, extract the packages from the URLs in `versions.json` into `nginx\`, `mysql\`, `php\` and `phpmyadmin\` before running.
+<details>
+<summary><b>What runs before every request</b></summary>
 
----
+`php.ini`'s `auto_prepend_file` loads `scripts\php\localhost-wp.php`, which loads `error-catcher.php`, `mail-catcher.php` and `network-catcher.php`, each unless its `config\<name>.txt` says `off`, so switching a catcher needs no PHP restart. It also answers the Stack page's live OPcache numbers (`?__localhost_wp=status`, only from this PC). **Start stack** sets it up and leaves an `auto_prepend_file` of your own alone.
 
-## Control Panel
+</details>
 
-All stack and site management is done through the GUI — no terminal needed.
+<details>
+<summary><b>Ports and logs</b></summary>
 
-**Stack section**
-| Button | What it does |
-|--------|-------------|
-| Start Stack | Starts MySQL, PHP FastCGI, and Nginx |
-| Stop Stack | Backs up all databases, then stops the stack |
-| Refresh status | Shows which services are running |
+- Sites get the next free port from `9001` up, skipping ports used by a vhost in `config\nginx\` or already listening. The last one is kept in `config\ports.txt`.
+- Nginx logs: `nginx\logs\error.log`, phpMyAdmin's in `logs\nginx\phpmyadmin-error.log`. Older stacks wrote to a file named `nginx\off`; **Start stack** fixes that.
 
-**Sites section**
-| Button | What it does |
-|--------|-------------|
-| + New site | Creates a WordPress site (database + files + Nginx vhost) |
-| phpMyAdmin | Opens phpMyAdmin at `http://localhost:8080` |
-| Refresh list | Reloads the site list |
+</details>
 
-Versions, database login, site addresses and folders are on the **Stack info** tab.
+<details>
+<summary><b>Folder layout</b></summary>
 
-**New site** keeps one copy of WordPress (`_wordpress-latest.zip` in the stack folder) and reuses it for a day, so most new sites don't need the internet. A download is tried 3 times and checked before it's used. If a new site fails, it removes the folder it made and its database (only one it created that is still empty), so the same name can be tried again. A name that is already a folder in `sites` (a WordPress site or a static site) is refused.
-
-Each site card shows its port, server status, database status, wp-config status, and buttons to open the site, WP Admin, back up the database, or delete the site.
-
-The **Open links on** selector at the top right of the Sites section controls whether links use `localhost` or the machine IP (useful for testing from a phone on the same network).
-
----
-
-## Directory Layout
-
-What is tracked in git:
+Tracked in git:
 
 ```
 localhost-wp/
 ├─ dashboard/
-│  ├─ index.html              Control Panel UI
-│  ├─ electron/               Electron shell: main.js (window, tray, taskbar pin)
+│  ├─ index.html              The app's UI
+│  ├─ electron/               Electron shell: main.js (window, tray, taskbar)
 │  └─ server/
 │     ├─ server.ps1           Local web server + JSON API on http://localhost:7070
-│     ├─ bridge.ps1           Loads cp-*.ps1 without the WinForms GUI
-│     └─ worker.ps1           Runs long stack/site operations in the background
+│     ├─ bridge.ps1           Loads cp-*.ps1 without the old WinForms GUI
+│     └─ worker.ps1           Runs long stack and site jobs in the background
 ├─ scripts/
+│  ├─ cp-core.ps1             Utilities, status checks
+│  ├─ cp-stack.ps1            Start, stop, reload, PHP & MySQL settings
+│  ├─ cp-sites.ps1            New site, backup, delete
 │  ├─ control-panel.ps1       Old WinForms GUI (no longer launched)
-│  ├─ cp-core.ps1             Utilities, status checks, helpers
-│  ├─ cp-stack.ps1            Start/Stop/Reload stack logic
-│  ├─ cp-sites.ps1            New site, backup, delete logic
 │  ├─ php/
 │  │  ├─ localhost-wp.php     Loaded before every request; loads the catchers that are on
-│  │  ├─ ini-values.php       Prints php.ini's values for the PHP & MySQL card
-│  │  ├─ error-catcher.php    Records PHP errors per site for the Errors page
-│  │  ├─ network-catcher.php  Records (and can block) the calls sites make to the internet
-│  │  └─ mail-catcher.php     Keeps WordPress mail in the catcher (SMTP plugins, From address)
+│  │  ├─ error-catcher.php    Records PHP errors per site
+│  │  ├─ network-catcher.php  Records (and can block) outgoing calls
+│  │  ├─ mail-catcher.php     Keeps WordPress mail in the catcher
+│  │  └─ ini-values.php       Reads php.ini's values for the settings page
 │  └─ helper/
-│     ├─ setup.ps1            First-time setup (downloads + configures)
-│     ├─ download.ps1         Download/extract helpers shared by setup
-│     ├─ get-electron.ps1     Portable Electron into electron\ (checksum verified)
-│     ├─ ensure-mail.ps1      Mailpit into mailpit\, php.ini's mail lines and auto_prepend_file
+│     ├─ setup.ps1            First-time setup
+│     ├─ download.ps1         Download and extract helpers
 │     ├─ versions.ps1         Reads versions.json, finds PHP builds
+│     ├─ get-electron.ps1     Portable Electron (checksum verified)
+│     ├─ ensure-mail.ps1      Mailpit, php.ini's mail lines, auto_prepend_file
+│     ├─ start-php.ps1        Starts PHP FastCGI with your settings
+│     ├─ tuning.ps1           PHP & MySQL settings: saved, checked, applied
 │     ├─ ensure-php-runtime.ps1
-│     ├─ start-php.ps1        Starts PHP FastCGI with the PHP & MySQL card's settings
-│     ├─ tuning.ps1           The PHP & MySQL card's settings: saved, checked, put into effect
 │     ├─ backup-databases.ps1
 │     └─ create-nginx-conf.ps1
-├─ control-panel.bat          Entry point — launch this
-├─ index.html                 Short "server is running" page at http://localhost
-├─ versions.json              Binary versions and download URLs
-├─ .gitignore
-├─ README.md
+├─ control-panel.bat          First launch
+├─ index.html                 The "server is running" page at http://localhost
+├─ versions.json              Versions and download URLs
 └─ VERSION
 ```
 
-Created by setup (gitignored — not committed):
+Created on your PC (not in git): `nginx\`, `mysql\`, `php\`, `phpmyadmin\`, `mailpit\`, `electron\`, `config\`, `logs\`, `sites\`, `opcache-cache\`.
 
-```
-nginx/       mysql/       php/       phpmyadmin/       electron/
-mailpit/     config/      logs/        sites/
-```
+</details>
 
 ---
 
-## Sites and ports
+## Screenshots
 
-Sites are served over plain HTTP on the next free port from `9001` up (`9000` is PHP FastCGI). Any port already used by a vhost in `config/nginx/`, or currently listening, is skipped; the last assigned port is kept in `config/ports.txt`.
-
----
-
-## Backups
-
-Database backups run automatically every time the stack is stopped via the GUI. They are also available on demand per site via the **Backup DB** button on each site card.
-
-Backups are stored in `sites/<site-name>/sql/` with a rolling two-file rotation:
-
-```
-sites/mysite/sql/
-├─ backup-2026-06-15-10-30.sql   ← latest
-└─ backup-2026-06-14-22-00.sql   ← previous
-```
-
----
-
-## Glimpse
-
-![Sites](./dashboard/dashboard1.png)  
-![Stack](./dashboard/dashboard2.png)  
-![Settings, PHP & MySQL](./dashboard/dashboard3.png)  
-![Server Running](./dashboard/server-running.png)  
-
+| Sites | Stack |
+|---|---|
+| ![Sites](./dashboard/dashboard1.png) | ![Stack](./dashboard/dashboard2.png) |
+| **Settings, PHP & MySQL** | **Server running** |
+| ![Settings, PHP & MySQL](./dashboard/dashboard3.png) | ![Server running](./dashboard/server-running.png) |
