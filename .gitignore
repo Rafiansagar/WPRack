@@ -60,3 +60,7 @@ back/
 /config/php-tuning.json
 /config/php-ini/
 /opcache-cache/
+
+# New site's saved copy of WordPress, reused for a day
+/_wordpress-latest.zip
+/_wordpress-latest.zip.part

@@ -92,6 +92,46 @@ function Get-NextPort {
     return $port
 }
 
+# One good copy of WordPress's zip, kept in the stack folder and reused for a
+# day, so most new sites don't need the internet. A download is tried 3 times
+# and checked before use (a half-downloaded zip is what breaks the extract).
+function Test-WordPressZip([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return $false }
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $z = [IO.Compression.ZipFile]::OpenRead($path)
+        try { return [bool]($z.Entries | Where-Object { $_.FullName -eq 'wordpress/wp-includes/version.php' } | Select-Object -First 1) }
+        finally { $z.Dispose() }
+    } catch { return $false }
+}
+
+function Get-WordPressZip {
+    $zip  = Join-Path $script:BASE '_wordpress-latest.zip'
+    $have = Test-WordPressZip $zip
+    if ($have -and ((Get-Date) - (Get-Item -LiteralPath $zip).LastWriteTime).TotalHours -lt 24) {
+        Write-Log '  Using the WordPress download saved in the last day.' ; Flush-UI
+        return $zip
+    }
+    $part = "$zip.part"
+    for ($try = 1; $try -le 3; $try++) {
+        Write-Log $(if ($try -eq 1) { '  Downloading WordPress (this can take a minute)...' } else { "  Downloading WordPress, try $try of 3..." }) ; Flush-UI
+        Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+        $job = Start-Job -ScriptBlock { param($u,$o) $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -Uri $u -OutFile $o -UseBasicParsing -TimeoutSec 300 } -ArgumentList 'https://wordpress.org/latest.zip', $part
+        while ($job.State -eq 'Running') { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+        $err = if ($job.State -eq 'Failed') { "$($job.ChildJobs[0].JobStateInfo.Reason.Message)".Trim() } else { '' }
+        Remove-Job $job -Force
+        if (-not $err) {
+            if (Test-WordPressZip $part) { Move-Item -LiteralPath $part -Destination $zip -Force; return $zip }
+            $err = 'the file arrived incomplete'
+        }
+        Write-Log "  Download failed: $err" 'warn' ; Flush-UI
+        if ($try -lt 3) { Start-Sleep -Seconds (3 * $try) }
+    }
+    Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+    if ($have) { Write-Log '  Using an older saved copy of WordPress instead.' 'warn'; return $zip }
+    throw 'WordPress download failed 3 times. Check the internet connection and try again.'
+}
+
 function Invoke-NewSite([string]$name) {
     if ($name -notmatch '^[a-zA-Z0-9_-]+$') { Write-Log "New site FAILED - invalid name (use letters, numbers, - or _)." 'err'; return }
     $siteDir   = Join-Path $script:SitesDir $name
@@ -101,6 +141,11 @@ function Invoke-NewSite([string]$name) {
 
     Write-Log "Creating site '$name'..." ; Flush-UI
 
+    # What was already there, so a failed run removes only what it made itself.
+    $mysql = @('--protocol=TCP', '--host=127.0.0.1', '--port=3307', '-u', 'root', '-N', '-e')
+    $dbExisted      = [bool]("$(& $script:MysqlExe @mysql "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '$name'" 2>$null)".Trim())
+    $siteDirExisted = Test-Path -LiteralPath $siteDir
+
     # 1) database
     $sql = 'CREATE DATABASE IF NOT EXISTS `' + $name + '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;'
     & $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -e $sql 2>$null
@@ -109,29 +154,39 @@ function Invoke-NewSite([string]$name) {
 
     $port = Get-NextPort
 
-    # 2) download + extract WordPress (background jobs keep the GUI responsive)
+    # 2) download (or reuse) + extract WordPress (background jobs keep the GUI responsive)
     try {
+        $zip = Get-WordPressZip
         New-Item -ItemType Directory -Force -Path $publicDir | Out-Null
-        Write-Log '  Downloading WordPress (this can take a minute)...' ; Flush-UI
-        $zip = Join-Path $siteDir 'wp.zip'
-        $job = Start-Job -ScriptBlock { param($u,$o) Invoke-WebRequest -Uri $u -OutFile $o -UseBasicParsing } -ArgumentList 'https://wordpress.org/latest.zip', $zip
-        while ($job.State -eq 'Running') { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
-        if ($job.State -eq 'Failed') { Remove-Job $job; throw 'WordPress download failed.' }
-        Remove-Job $job
 
         Write-Log '  Extracting...' ; Flush-UI
         $tmp = Join-Path $siteDir 'wp_tmp'
-        $job = Start-Job -ScriptBlock { param($z,$d) Expand-Archive -Path $z -DestinationPath $d -Force } -ArgumentList $zip, $tmp
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        # .NET's extractor: many times faster than Expand-Archive on WordPress's ~3,000 files.
+        $job = Start-Job -ScriptBlock { param($z,$d) Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($z, $d) } -ArgumentList $zip, $tmp
         while ($job.State -eq 'Running') { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
-        if ($job.State -eq 'Failed') { Remove-Job $job; throw 'WordPress extract failed.' }
-        Remove-Job $job
+        if ($job.State -eq 'Failed') { $why = "$($job.ChildJobs[0].JobStateInfo.Reason.Message)".Trim(); Remove-Job $job -Force; throw "WordPress extract failed. $why" }
+        Remove-Job $job -Force
 
-        Copy-Item -Path (Join-Path $tmp 'wordpress\*') -Destination $publicDir -Recurse -Force
+        # A move (rename) on the same drive instead of copying ~3,000 files and deleting them again.
+        Remove-Item -LiteralPath $publicDir -Force -ErrorAction Stop
+        Move-Item -LiteralPath (Join-Path $tmp 'wordpress') -Destination $publicDir -ErrorAction Stop
         Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-        Remove-Item $zip -Force -ErrorAction SilentlyContinue
         Write-Log '  WordPress installed.' ; Flush-UI
     } catch {
-        Write-Log "New site FAILED during WordPress download/extract - $($_.Exception.Message)" 'err'
+        Write-Log "New site FAILED - $($_.Exception.Message)" 'err'
+        # Undo this run: the folder it made, and the database if it made it and nothing is in it.
+        if ($siteDirExisted) {
+            Remove-Item -LiteralPath $publicDir, (Join-Path $siteDir 'wp_tmp') -Recurse -Force -ErrorAction SilentlyContinue
+        } else {
+            Remove-Item -LiteralPath $siteDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if (-not $dbExisted) {
+            $tables = "$(& $script:MysqlExe @mysql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$name'" 2>$null)".Trim()
+            if ($tables -eq '0') { & $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -e ('DROP DATABASE `' + $name + '`') 2>$null | Out-Null }
+        }
+        if (Test-Path -LiteralPath $publicDir) { Write-Log "  Could not remove $publicDir - delete it, then try '$name' again." 'warn' }
+        else { Write-Log "  Cleaned up, so you can try '$name' again." 'ok' }
         return
     }
 
