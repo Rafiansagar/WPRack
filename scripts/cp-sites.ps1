@@ -212,3 +212,202 @@ function Invoke-NewSite([string]$name) {
 
     Write-Log "Site '$name' created -> http://localhost:$port" 'ok'
 }
+
+# ---- Clone a site (files + database + vhost, addresses updated) -------------
+# Folders never copied: caches that hold the old addresses and rebuild themselves.
+$script:CloneSkipDirs = @('wp-content\cache', 'wp-content\uploads\elementor\css')
+
+# The database a site's wp-config.php uses (its own name when it can't be read).
+function Get-SiteDbName([string]$name) {
+    $cfg = Join-Path $script:SitesDir "$name\public\wp-config.php"
+    if (Test-Path -LiteralPath $cfg) {
+        $m = [regex]::Match([IO.File]::ReadAllText($cfg), "define\(\s*['""]DB_NAME['""]\s*,\s*['""]([^'""]+)['""]")
+        if ($m.Success) { return $m.Groups[1].Value }
+    }
+    return $name
+}
+
+function Invoke-Mysql([string]$sql) {
+    $out = & $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -N -e $sql 2>$null
+    return "$out".Trim()
+}
+
+# Bytes robocopy would copy (a dry run, /L), with extra /XD folders left out.
+function Get-RoboBytes([string]$src, [string[]]$skip) {
+    $a = @($src, (Join-Path $env:TEMP 'localhost-wp-size-probe'), '/L', '/E', '/BYTES', '/NFL', '/NDL', '/NJH', '/R:0', '/W:0', '/XJ')
+    if ($skip) { $a += '/XD'; $a += $skip }
+    foreach ($l in (& robocopy @a 2>$null)) { if ("$l" -match '^\s*Bytes\s*:\s*(\d+)') { return [long]$Matches[1] } }
+    return 0L
+}
+
+function Test-CloneNameFree([string]$n, $dbs) {
+    if (Test-Path -LiteralPath (Join-Path $script:SitesDir $n)) { return $false }
+    if ((Test-Path (Join-Path $script:ConfDir "$n.conf")) -or (Test-Path (Join-Path $script:DisabledDir "$n.conf"))) { return $false }
+    if ($dbs -and ($dbs -contains $n)) { return $false }
+    return $true
+}
+
+# A name that is free as a folder, a database and a vhost: shop-copy, shop-copy2...
+function Get-FreeCloneName([string]$name) {
+    $dbs = @(Get-DbList)
+    for ($i = 1; $i -lt 100; $i++) {
+        $n = if ($i -eq 1) { "$name-copy" } else { "$name-copy$i" }
+        if (Test-CloneNameFree $n $dbs) { return $n }
+    }
+    return ''
+}
+
+# What the Clone dialog shows: sizes, free space and a suggested name.
+function Get-CloneInfo([string]$name) {
+    $pub  = Join-Path $script:SitesDir "$name\public"
+    $skip = @($script:CloneSkipDirs | ForEach-Object { Join-Path $pub $_ })
+    $all  = Get-RoboBytes $pub $skip
+    $noNm = Get-RoboBytes $pub ($skip + 'node_modules')
+    $db   = Get-SiteDbName $name
+    $dbBytes = 0L
+    if (Test-Proc 'mysqld') {
+        $v = Invoke-Mysql "SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$db'"
+        [void][long]::TryParse($v, [ref]$dbBytes)
+    }
+    $free = 0L
+    try { $free = (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($script:SitesDir))).AvailableFreeSpace } catch { }
+    return [ordered]@{ files = $noNm; nodeModules = [math]::Max(0, $all - $noNm); db = $dbBytes; free = $free; suggested = (Get-FreeCloneName $name) }
+}
+
+function Set-JobProgress([string]$text) {
+    if (Get-Variable shared -Scope Global -ErrorAction SilentlyContinue) { $global:shared.Progress = if ($text) { @{ pct = -1; text = $text } } else { $null } }
+}
+
+# Runs a program hidden, pumping the UI while it works. Returns its exit code.
+function Wait-Program([string]$file, [string]$arguments) {
+    $p = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    while (-not $p.HasExited) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 200 }
+    $p.WaitForExit()
+    return $p.ExitCode
+}
+
+# $arg: "<source>|<new name>|<1 to copy node_modules>"
+function Invoke-CloneSite([string]$arg) {
+    $src, $dst, $nm = "$arg" -split '\|'
+    $withNm = $nm -eq '1'
+    if ($src -notmatch '^[a-zA-Z0-9_-]+$' -or $dst -notmatch '^[a-zA-Z0-9_-]+$') { Write-Log 'Clone FAILED - invalid name (use letters, numbers, - or _).' 'err'; return }
+    $site = Get-Sites | Where-Object { $_.Name -eq $src } | Select-Object -First 1
+    $srcPub = Join-Path $script:SitesDir "$src\public"
+    if (-not $site -or -not $site.Http -or -not (Test-Path -LiteralPath (Join-Path $srcPub 'wp-config.php'))) { Write-Log "Clone FAILED - '$src' isn't a WordPress site of this stack." 'err'; return }
+    if (-not (Test-Proc 'mysqld')) { Write-Log 'Clone FAILED - MySQL is not running (start the stack first).' 'err'; return }
+    $dbs = @(Get-DbList)
+    if (Test-Path -LiteralPath (Join-Path $script:SitesDir $dst)) { Write-Log "Clone FAILED - a folder named '$dst' is already in sites. Choose another name." 'err'; return }
+    if ((Test-Path (Join-Path $script:ConfDir "$dst.conf")) -or (Test-Path (Join-Path $script:DisabledDir "$dst.conf"))) { Write-Log "Clone FAILED - a site named '$dst' already exists." 'err'; return }
+    if ($dbs -contains $dst) { Write-Log "Clone FAILED - a database named '$dst' already exists. Choose another name." 'err'; return }
+
+    $srcDb   = Get-SiteDbName $src
+    $srcPort = $site.Http
+    $dstDir  = Join-Path $script:SitesDir $dst
+    $dstPub  = Join-Path $dstDir 'public'
+    $skip    = @($script:CloneSkipDirs | ForEach-Object { Join-Path $srcPub $_ })
+    if (-not $withNm) { $skip += 'node_modules' }
+
+    Write-Log "Cloning '$src' to '$dst'..." ; Flush-UI
+    Set-JobProgress 'Checking free space'
+    $fileBytes = Get-RoboBytes $srcPub $skip
+    $need = $fileBytes + [long](Invoke-Mysql "SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$srcDb'")
+    try {
+        $free = (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($script:SitesDir))).AvailableFreeSpace
+        if ($free -lt $need + 500MB) { Write-Log ("Clone FAILED - not enough free space: it needs about {0:N0} MB and {1:N0} MB is free." -f ($need / 1MB), ($free / 1MB)) 'err'; Set-JobProgress ''; return }
+    } catch { }
+
+    $made = @{ db = $false; dir = $false; conf = $false }
+    try {
+        # 1) database: a copy of the source's, under the new name. The source is only read.
+        Set-JobProgress 'Copying the database'
+        Write-Log '  Copying the database...' ; Flush-UI
+        & $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -e ('CREATE DATABASE `' + $dst + '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;') 2>$null
+        if ($LASTEXITCODE -ne 0) { throw 'could not create the database.' }
+        $made.db = $true
+        $conn = '--protocol=TCP --host=127.0.0.1 --port=3307 -u root --default-character-set=utf8mb4'
+        $pipe = "`"`"$($script:MysqldumpExe)`" $conn --single-transaction --routines --triggers --hex-blob `"$srcDb`" | `"$($script:MysqlExe)`" $conn `"$dst`"`""
+        [void](Wait-Program 'cmd.exe' "/d /s /c $pipe")
+        $want = Invoke-Mysql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$srcDb'"
+        $got  = Invoke-Mysql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$dst'"
+        if (-not $got -or $got -ne $want) { throw "the database copy is incomplete ($got of $want tables)." }
+        Write-Log "  Database copied ($got tables)." ; Flush-UI
+
+        # 2) files, with robocopy (many small files copy far faster than with Copy-Item)
+        $mb = [math]::Round($fileBytes / 1MB)
+        Set-JobProgress "Copying files ($mb MB)"
+        $note = if ($withNm) { '' } else { ', without node_modules' }
+        Write-Log "  Copying files ($mb MB$note)..." ; Flush-UI
+        New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
+        $made.dir = $true
+        $roboArgs = @("`"$srcPub`"", "`"$dstPub`"", '/E', '/XJ', '/R:1', '/W:1', '/MT:16', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
+        if ($skip) { $roboArgs += '/XD'; $roboArgs += @($skip | ForEach-Object { "`"$_`"" }) }
+        $code = Wait-Program 'robocopy.exe' ($roboArgs -join ' ')
+        if ($code -ge 8) { throw "copying the files failed (robocopy exit $code)." }
+        Write-Log '  Files copied.' ; Flush-UI
+
+        # 3) wp-config.php: the new database
+        $cfg = Join-Path $dstPub 'wp-config.php'
+        $txt = [IO.File]::ReadAllText($cfg)
+        $txt = [regex]::Replace($txt, "(define\(\s*['""]DB_NAME['""]\s*,\s*['""])[^'""]+(['""])", "`${1}$dst`${2}")
+        [IO.File]::WriteAllText($cfg, $txt, (New-Object Text.UTF8Encoding $false))
+
+        # 4) its own port and Nginx config
+        $port = Get-NextPort
+        Invoke-Helper 'create-nginx-conf.ps1' @{ SiteName = $dst; Port = "$port"; Base = $script:BASE } | Out-Null
+        if (-not (Test-Path (Join-Path $script:ConfDir "$dst.conf"))) { throw 'could not write the Nginx config.' }
+        $made.conf = $true
+
+        # 5) addresses and folder paths in the new database, serialized data kept intact
+        Set-JobProgress 'Updating addresses'
+        Write-Log "  Changing addresses from port $srcPort to $port..." ; Flush-UI
+        $hosts = New-Object Collections.Generic.List[string]
+        foreach ($h in @('localhost', '127.0.0.1', (Get-LocalIp))) { if (-not $hosts.Contains($h)) { $hosts.Add($h) } }
+        $prefix = 'wp_'
+        $m = [regex]::Match($txt, '\$table_prefix\s*=\s*[''"]([A-Za-z0-9_]+)[''"]')
+        if ($m.Success) { $prefix = $m.Groups[1].Value }
+        foreach ($u in (& $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -N -e "SELECT option_value FROM ``$dst``.``$($prefix)options`` WHERE option_name IN ('siteurl', 'home')" 2>$null)) {
+            $h = [regex]::Match("$u", '^https?://([^/:]+)').Groups[1].Value
+            if ($h -and -not $hosts.Contains($h)) { $hosts.Add($h) }
+        }
+        $pairs = New-Object Collections.Generic.List[object]
+        foreach ($h in $hosts) {
+            $pairs.Add(@("//$h`:$srcPort", "//$h`:$port"))
+            $pairs.Add(@("\/\/$h`:$srcPort", "\/\/$h`:$port"))
+            $pairs.Add(@("%2F%2F$h%3A$srcPort", "%2F%2F$h%3A$port"))
+        }
+        $back = "$($script:BASE)\sites\$src\"; $backNew = "$($script:BASE)\sites\$dst\"
+        $fwd  = $back.Replace('\', '/');    $fwdNew = $backNew.Replace('\', '/')
+        $pairs.Add(@($back.Replace('\', '\\'), $backNew.Replace('\', '\\')))
+        $pairs.Add(@($back, $backNew))
+        $pairs.Add(@($fwd.Replace('/', '\/'), $fwdNew.Replace('/', '\/')))
+        $pairs.Add(@($fwd, $fwdNew))
+        $json = '[' + (($pairs | ForEach-Object { '[' + (ConvertTo-Json -InputObject "$($_[0])" -Compress) + ',' + (ConvertTo-Json -InputObject "$($_[1])" -Compress) + ']' }) -join ',') + ']'
+        $pairsFile = Join-Path $dstDir '_clone-pairs.json'
+        [IO.File]::WriteAllText($pairsFile, $json, (New-Object Text.UTF8Encoding $false))
+        $php = Join-Path $script:BASE 'php\php.exe'
+        $ini = Join-Path $script:BASE 'php\php.ini'
+        $out = & $php -c $ini -f (Join-Path $script:ScriptsDir 'php\clone-replace.php') 3307 $dst $pairsFile 2>&1
+        $phpExit = $LASTEXITCODE
+        Remove-Item -LiteralPath $pairsFile -Force -ErrorAction SilentlyContinue
+        $res = $null
+        foreach ($l in @($out)) { if ("$l" -match '^\{"tables"') { $res = "$l" | ConvertFrom-Json } }
+        if ($phpExit -ne 0 -or -not $res) { throw "updating the addresses failed: $(("$out" -replace '\s+', ' ').Trim())" }
+        Write-Log "  Addresses updated in $($res.rows) rows." ; Flush-UI
+        if (@($res.skipped).Count) { Write-Log "  Not searched (no primary key): $(@($res.skipped) -join ', ')." 'warn' }
+
+        Set-Content -LiteralPath $script:PortsFile -Value $port
+        if (Test-Proc 'nginx') { Invoke-NginxReload | Out-Null }
+        Set-JobProgress ''
+        Write-Log "Site '$dst' cloned from '$src' -> http://localhost:$port" 'ok'
+        if (-not $withNm) { Write-Log '  node_modules folders were not copied; run npm install in the copy if you build assets there.' }
+    } catch {
+        Set-JobProgress ''
+        Write-Log "Clone FAILED - $($_.Exception.Message)" 'err'
+        # Undo this run only: '$dst' was free before it started, so all of it is the clone's.
+        if ($made.conf) { Remove-Item -LiteralPath (Join-Path $script:ConfDir "$dst.conf") -Force -ErrorAction SilentlyContinue; if (Test-Proc 'nginx') { Invoke-NginxReload | Out-Null } }
+        if ($made.dir)  { Remove-Item -LiteralPath $dstDir -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($made.db)   { & $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -e ('DROP DATABASE IF EXISTS `' + $dst + '`') 2>$null | Out-Null }
+        if (Test-Path -LiteralPath $dstDir) { Write-Log "  Could not remove $dstDir - delete it before trying '$dst' again." 'warn' }
+        else { Write-Log "  Cleaned up. '$src' was not changed." 'ok' }
+    }
+}

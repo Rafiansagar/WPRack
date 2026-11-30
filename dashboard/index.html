@@ -542,6 +542,9 @@
   dialog input, dialog select { display: block; width: 100%; margin-top: 6px; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
   dialog select:disabled { opacity: .6; }
   dialog .note { margin: -6px 0 14px; font-size: 13px; }
+  dialog label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; cursor: pointer; }
+  dialog label.check input { margin-top: 3px; accent-color: var(--action); }
+  dialog label.check .meta { display: block; margin-top: 2px; font-size: 12.5px; }
   dialog .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
   .parts { display: grid; grid-template-columns: 1fr auto auto; margin: 0 0 8px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13.5px; }
   .parts > * { padding: 6px 0; }
@@ -687,6 +690,20 @@
   </form>
 </dialog>
 
+<dialog id="cloneDlg">
+  <form method="dialog">
+    <h3>Clone <span class="clone-src"></span></h3>
+    <p>Copies the site's files and database under a new name, on its own port, with its addresses changed to the new one. The original isn't changed.</p>
+    <label>New site name<input name="site" required pattern="[a-zA-Z0-9_\-]+" autocomplete="off" spellcheck="false" title="Letters, numbers, - or _"></label>
+    <p class="note" id="cloneSize">Measuring the site…</p>
+    <label class="check" id="cloneNmRow" hidden><input type="checkbox" name="nm"><span><b>Include node_modules</b><span class="meta" id="cloneNmNote"></span></span></label>
+    <div class="foot">
+      <button class="btn quiet" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" value="ok" id="cloneOk">Clone site</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="delDlg">
   <form method="dialog">
     <h3>Delete <span class="del-name"></span>?</h3>
@@ -712,6 +729,7 @@
     start: () => 'Starting stack', stop: () => 'Stopping stack', 'stop-nobackup': () => 'Stopping stack',
     setup: () => 'Setting up', reload: () => 'Reloading Nginx',
     'new-site': n => `Creating ${n}`, backup: n => `Backing up ${n}`, delete: n => `Deleting ${n}`,
+    clone: n => `Cloning ${String(n).split('|')[0]} to ${String(n).split('|')[1]}`,
     'mail-on': () => 'Turning mail catcher on', 'mail-off': () => 'Turning mail catcher off',
   };
 
@@ -1007,6 +1025,33 @@
     d.returnValue = ''; d.showModal();
     d.addEventListener('close', () => { if (d.returnValue === 'ok') act('POST', '/api/mail', { on }); }, { once: true });
   }
+  // Clone: suggests a free name and shows what will be copied (node_modules left out unless ticked).
+  function askClone(name) {
+    const d = $('#cloneDlg'), f = d.querySelector('form');
+    f.reset();
+    $$('.clone-src', d).forEach(el => { el.textContent = name; });
+    f.site.value = `${name}-copy`;
+    const mb = n => n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1048576))} MB`;
+    const size = $('#cloneSize'), row = $('#cloneNmRow');
+    size.textContent = 'Measuring the site…'; row.hidden = true;
+    let info = null;
+    const show = () => {
+      if (!info) return;
+      const files = info.files + (f.nm.checked ? info.nodeModules : 0), total = files + info.db;
+      size.textContent = `Copies ${mb(files)} of files and a ${mb(info.db)} database. ${mb(info.free)} free on this drive.` + (total + 524288000 > info.free ? ' That is not enough room.' : '');
+    };
+    call('GET', `/api/sites/${encodeURIComponent(name)}/clone-info`).then(x => {
+      info = x;
+      if (x.suggested && f.site.value === `${name}-copy`) f.site.value = x.suggested;
+      if (x.nodeModules > 0) { row.hidden = false; $('#cloneNmNote').textContent = `${mb(x.nodeModules)} in node_modules folders. Left out by default: the site runs without them. Run npm install in the copy if you build assets there.`; }
+      show();
+    }).catch(e => { size.textContent = e.message; });
+    f.nm.onchange = show;
+    d.returnValue = ''; d.showModal();
+    d.addEventListener('close', () => {
+      if (d.returnValue === 'ok') act('POST', `/api/sites/${encodeURIComponent(name)}/clone`, { name: f.site.value.trim(), nodeModules: f.nm.checked });
+    }, { once: true });
+  }
   function askDelete(name) {
     const d = $('#delDlg'), f = d.querySelector('form');
     f.reset();
@@ -1028,6 +1073,7 @@
     if (a === 'sql') return act('POST', `${path}/open-sql`);
     if (a === 'php-log' || a === 'nginx-log') return act('POST', `${path}/open-${a}`);
     if (a === 'delete') return askDelete(s.name);
+    if (a === 'clone') return askClone(s.name);
     if (a === 'pma') return openUrl(`${localUrl(state.ports.pma)}/index.php?route=/database/structure&db=${encodeURIComponent(s.name)}`);
     if (a === 'more') return openMenu(btn, siteMenuItems(s), x => siteAction(x, s));
   }
@@ -1038,6 +1084,7 @@
       ['dir', 'Open folder', 'folder', false],
       ...(state.vscode ? [['code', 'Open in VS Code', 'code', false]] : []),
       ['pma', 'Open in phpMyAdmin', 'db', !svcs().nginx || s.db !== 'yes'],
+      ['clone', 'Clone site…', 'copy', b || s.db !== 'yes'],
       null,
       ['delete', 'Delete site…', 'trash', b, 'danger'],
     ];
@@ -1114,9 +1161,11 @@
   }
   function pendingRowHtml() {
     const s = st();
-    if (s?.busy !== 'new-site' || !s.task) return '';
+    if ((s?.busy !== 'new-site' && s?.busy !== 'clone') || !s.task) return '';
     const p = s.progress || { pct: -1, text: 'Working…' };
-    return `<div class="srow pending"><span class="dot" aria-hidden="true"></span><span class="nm"><b style="font-size:14.5px">${esc(s.task)}</b><small>Creating site</small></span><span></span>
+    const [from, to] = String(s.task).split('|');
+    const nm = s.busy === 'clone' ? to : s.task, what = s.busy === 'clone' ? `Cloning from ${from}` : 'Creating site';
+    return `<div class="srow pending"><span class="dot" aria-hidden="true"></span><span class="nm"><b style="font-size:14.5px">${esc(nm)}</b><small>${esc(what)}</small></span><span></span>
       <span class="prog"><span class="bar ${p.pct < 0 ? 'indeterminate' : ''}"><i style="${p.pct < 0 ? '' : `width:${Math.min(p.pct, 100)}%`}"></i></span><span>${esc(p.text)}</span></span></div>`;
   }
   function renderSiteList(force) {

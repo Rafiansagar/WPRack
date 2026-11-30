@@ -16,6 +16,7 @@ switch ($Action) {
     'new-site'      { Invoke-NewSite $Arg }
     'backup'        { Invoke-Backup $Arg }
     'delete'        { Invoke-DeleteSite $Arg }
+    'clone'         { Invoke-CloneSite $Arg }
     'mail-on'       { Set-MailCatcher $true }
     'mail-off'      { Set-MailCatcher $false }
     'tuning'        { Set-StackTuning $Arg }

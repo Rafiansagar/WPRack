@@ -102,6 +102,10 @@ The tray icon starts and stops the stack, opens phpMyAdmin and the inbox, and sh
 - **New site** creates the database, installs WordPress, writes `wp-config.php` and an Nginx vhost, and picks the next free port.
 - One copy of WordPress (`_wordpress-latest.zip`) is kept and reused for a day, so most new sites need no internet and install in seconds. Downloads are tried 3 times and checked before use.
 - If a new site fails, it removes what it created so you can try the same name again. A name that is already a folder in `sites` (a site or a static site) is refused.
+- **Clone site** (in a site's **⋯** menu) copies a site's files and database under a new name and port, for example to test a plugin update on a copy. The original is only read.
+  - Its addresses are changed to the new port everywhere in the database, including serialized data (widgets, theme and plugin settings) and the escaped form page builders use, so nothing breaks. Folder paths saved by plugins are updated too.
+  - `node_modules` folders are left out unless you tick **Include node_modules**: the site runs without them, and `npm install` rebuilds them. `vendor` and `.git` are copied; cache folders (`wp-content/cache`, Elementor's CSS) are skipped and rebuild themselves.
+  - If it fails, it removes the new folder, database and Nginx config.
 - **Backups:** databases are backed up when you stop the stack (or ask each time, set in **Settings**), and on demand per site. They go to `sites\<site>\sql\`, keeping the latest two.
 
 ### Mail catcher
@@ -308,7 +312,8 @@ localhost-wp/
 │  │  ├─ error-catcher.php    Records PHP errors per site
 │  │  ├─ network-catcher.php  Records (and can block) outgoing calls
 │  │  ├─ mail-catcher.php     Keeps WordPress mail in the catcher
-│  │  └─ ini-values.php       Reads php.ini's values for the settings page
+│  │  ├─ ini-values.php       Reads php.ini's values for the settings page
+│  │  └─ clone-replace.php    Changes a cloned site's addresses, serialized data kept intact
 │  └─ helper/
 │     ├─ setup.ps1            First-time setup
 │     ├─ download.ps1         Download and extract helpers

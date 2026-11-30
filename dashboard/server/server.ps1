@@ -242,7 +242,7 @@ function Get-RemoteSize([string]$url) {
 # the files it leaves behind: wp.zip growing, then wp_tmp while extracting.
 function Get-NewSiteProgress([string]$name) {
     $siteDir = Join-Path $script:SitesDir $name
-    $zip = Join-Path $siteDir 'wp.zip'
+    $zip = Join-Path $script:BASE '_wordpress-latest.zip.part'   # cp-sites' saved WordPress, while it downloads
     if (Test-Path (Join-Path $siteDir 'wp_tmp')) { return @{ pct = -1; text = 'Extracting WordPress...' } }
     if (Test-Path $zip) {
         $done  = (Get-Item -LiteralPath $zip).Length
@@ -1299,6 +1299,24 @@ function Handle-Request($ctx) {
             $name = [uri]::UnescapeDataString($Matches[1])
             if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
             Send-Json $ctx (Get-SiteInfo $name)
+            return
+        }
+        # Clone dialog: sizes (with and without node_modules), free space, a free name.
+        '^GET /api/sites/([^/]+)/clone-info$' {
+            $name = [uri]::UnescapeDataString($Matches[1])
+            if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
+            Send-Json $ctx (Get-CloneInfo $name)
+            return
+        }
+        # { name, nodeModules } copies the site under a new name; Invoke-CloneSite re-checks everything.
+        '^POST /api/sites/([^/]+)/clone$' {
+            $src = [uri]::UnescapeDataString($Matches[1])
+            if (-not (Test-KnownSite $src)) { Send-Error $ctx 404 "No site named '$src'."; return }
+            $b = Read-Body $req
+            $dst = "$($b.name)".Trim()
+            if ($dst -notmatch '^[a-zA-Z0-9_-]+$') { Send-Error $ctx 400 'Use letters, numbers, - or _ in the site name.'; return }
+            if (-not (Test-CloneNameFree $dst @(Get-DbList))) { Send-Error $ctx 400 "'$dst' is already taken by a folder, site or database. Choose another name."; return }
+            Send-Started $ctx 'clone' "$src|$dst|$(if ($b.nodeModules -eq $true) { '1' } else { '0' })"
             return
         }
         '^POST /api/sites/([^/]+)/debug$' {
