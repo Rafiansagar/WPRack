@@ -136,15 +136,20 @@ function Invoke-NewSite([string]$name) {
     if ($name -notmatch '^[a-zA-Z0-9_-]+$') { Write-Log "New site FAILED - invalid name (use letters, numbers, - or _)." 'err'; return }
     $siteDir   = Join-Path $script:SitesDir $name
     $publicDir = Join-Path $siteDir 'public'
-    if (Test-Path $publicDir) { Write-Log "New site FAILED - '$name' already exists." 'err'; return }
+    # Any folder by that name is refused, not only a WordPress site: static sites live
+    # directly in sites\<folder>, and WordPress must never be installed into one.
+    if (Test-Path -LiteralPath $siteDir) {
+        if (Test-Path -LiteralPath $publicDir) { Write-Log "New site FAILED - a site named '$name' already exists." 'err' }
+        else { Write-Log "New site FAILED - a folder named '$name' is already in sites (maybe a static site). Choose another name." 'err' }
+        return
+    }
     if (-not (Test-Proc 'mysqld')) { Write-Log 'New site FAILED - MySQL is not running (start the stack first).' 'err'; return }
 
     Write-Log "Creating site '$name'..." ; Flush-UI
 
     # What was already there, so a failed run removes only what it made itself.
     $mysql = @('--protocol=TCP', '--host=127.0.0.1', '--port=3307', '-u', 'root', '-N', '-e')
-    $dbExisted      = [bool]("$(& $script:MysqlExe @mysql "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '$name'" 2>$null)".Trim())
-    $siteDirExisted = Test-Path -LiteralPath $siteDir
+    $dbExisted = [bool]("$(& $script:MysqlExe @mysql "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '$name'" 2>$null)".Trim())
 
     # 1) database
     $sql = 'CREATE DATABASE IF NOT EXISTS `' + $name + '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;'
@@ -176,11 +181,7 @@ function Invoke-NewSite([string]$name) {
     } catch {
         Write-Log "New site FAILED - $($_.Exception.Message)" 'err'
         # Undo this run: the folder it made, and the database if it made it and nothing is in it.
-        if ($siteDirExisted) {
-            Remove-Item -LiteralPath $publicDir, (Join-Path $siteDir 'wp_tmp') -Recurse -Force -ErrorAction SilentlyContinue
-        } else {
-            Remove-Item -LiteralPath $siteDir -Recurse -Force -ErrorAction SilentlyContinue
-        }
+        Remove-Item -LiteralPath $siteDir -Recurse -Force -ErrorAction SilentlyContinue   # new in this run (refused above if it existed)
         if (-not $dbExisted) {
             $tables = "$(& $script:MysqlExe @mysql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$name'" 2>$null)".Trim()
             if ($tables -eq '0') { & $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -e ('DROP DATABASE `' + $name + '`') 2>$null | Out-Null }

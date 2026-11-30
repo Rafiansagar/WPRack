@@ -194,7 +194,7 @@ All stack and site management is done through the GUI — no terminal needed.
 
 Versions, database login, site addresses and folders are on the **Stack info** tab.
 
-**New site** keeps one copy of WordPress (`_wordpress-latest.zip` in the stack folder) and reuses it for a day, so most new sites don't need the internet. A download is tried 3 times and checked before it's used. If a new site fails, it removes the folder it made and its database (only one it created that is still empty), so the same name can be tried again.
+**New site** keeps one copy of WordPress (`_wordpress-latest.zip` in the stack folder) and reuses it for a day, so most new sites don't need the internet. A download is tried 3 times and checked before it's used. If a new site fails, it removes the folder it made and its database (only one it created that is still empty), so the same name can be tried again. A name that is already a folder in `sites` (a WordPress site or a static site) is refused.
 
 Each site card shows its port, server status, database status, wp-config status, and buttons to open the site, WP Admin, back up the database, or delete the site.
 
