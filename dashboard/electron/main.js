@@ -175,6 +175,10 @@ function createWindow() {
 
   // Opened by Windows at sign-in: stays in the tray unless "Show the window" is on.
   win.once('ready-to-show', () => { if (!atStartup || (settings && settings.startupShow)) win.show(); });
+  // The page knows it runs inside the app (tray, startup, notifications) by this
+  // marker. Electron leaves "Electron/" out of the user agent once the app has
+  // its own name, so the page can't go by that.
+  win.webContents.setUserAgent(`${win.webContents.getUserAgent()} WPRackApp/1`);
   win.loadURL(origin() + '/');
 }
 

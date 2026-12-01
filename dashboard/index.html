@@ -767,7 +767,7 @@
   const ic = (id, w = 16) => `<svg width="${w}" height="${w}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const IS_APP = /Electron\//.test(navigator.userAgent);   // the WPRack app (tray, startup), not a browser tab
+  const IS_APP = /WPRackApp\/|Electron\//.test(navigator.userAgent);   // the WPRack app (tray, startup), not a browser tab
   const MAIL_URL = 'http://localhost:8025';
   const SVC = { mysql: 'MySQL', php: 'PHP', nginx: 'Nginx' };
   const TASK_LABEL = {
