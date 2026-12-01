@@ -8,7 +8,7 @@
 
 Nginx · MySQL 8.0 · PHP 8.3+ · phpMyAdmin · Mailpit
 
-Release: `v3.0.1` · formerly **localhost-wp**
+Release: `v3.0.2` · formerly **localhost-wp**
 
 ![Sites](./dashboard/dashboard1.png)
 
