@@ -577,7 +577,7 @@ function New-AdminLoginUrl([string]$name, [string]$user) {
         $port = (Get-Sites | Where-Object { $_.Name -eq $name } | Select-Object -First 1).Http
         $siteHome = "http://localhost:$port"
     }
-    return "$($siteHome.TrimEnd('/'))/?localhost-wp-login=$code"
+    return "$($siteHome.TrimEnd('/'))/?wprack-login=$code"
 }
 
 # The site's administrators, for "Log in as".

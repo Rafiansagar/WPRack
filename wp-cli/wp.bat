@@ -1,1 +1,1 @@
-@"E:\localhost-wp\php\php.exe" "E:\localhost-wp\php\wp-cli.phar" %*
+@"%~dp0..\php\php.exe" "%~dp0..\php\wp-cli.phar" %*

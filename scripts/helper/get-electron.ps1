@@ -127,6 +127,8 @@ function Install-Shell {
             if ($old.TargetPath -ieq $exe) { Remove-Item -LiteralPath $oldLnk -Force }
         } catch {}
     }
+    # WPRack's own name and icon on the exe (skipped while the app runs; it catches up later).
+    if (-not (Test-ElectronRunning)) { & (Join-Path $PSScriptRoot 'brand-electron.ps1') -Base $Base }
     OK "WPRack ready - open the WPRack shortcut, electron\localhost-wp.exe, or a taskbar pin."
 }
 

@@ -274,6 +274,28 @@ function stopForShutdown() {
 //   opts.silent  no sound (notices, deprecations)
 const START_MENU = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
 const SHORTCUT_TAIL = `${BASE.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim()}.lnk`;
+
+// What the shortcut clean-up removed, kept in electron\userdata\shortcuts.log.
+function logShortcuts(msg) {
+  try { fs.appendFileSync(path.join(app.getPath('userData'), 'shortcuts.log'), `${new Date().toISOString()} ${msg}\n`); } catch {}
+}
+
+// The exe carries the app's own name ("WPRack - <folder>", the Start menu
+// shortcut's name) and icon, set by scripts\helper\brand-electron.ps1 while the
+// app is closed. electron\branded.txt says which name it has; after the stack
+// folder is renamed it no longer matches, and the exe is renamed once the app
+// has quit.
+function brandExeAfterQuit() {
+  try {
+    const want = `1|WPRack - ${SHORTCUT_TAIL.replace(/\.lnk$/i, '')}`;
+    const marker = path.join(BASE, 'electron', 'branded.txt');
+    const have = fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').trim() : '';
+    const script = path.join(BASE, 'scripts', 'helper', 'brand-electron.ps1');
+    if (have === want || !fs.existsSync(script)) return;
+    spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script, '-Base', BASE, '-WaitPid', String(process.pid)],
+      { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  } catch {}
+}
 const SHORTCUT = path.join(START_MENU, `WPRack - ${SHORTCUT_TAIL}`);
 // Before the rename to WPRack the shortcut was "localhost-wp - <folder>.lnk".
 const OLD_SHORTCUT = path.join(START_MENU, `localhost-wp - ${SHORTCUT_TAIL}`);
@@ -339,7 +361,7 @@ function removeStrayStartShortcuts(tries = 3) {
       try {
         const l = shell.readShortcutLink(file);
         const mine = l.appUserModelId === APP_ID && String(l.target).toLowerCase() === process.execPath.toLowerCase();
-        if (mine || isMovedStackExe(l.target)) fs.unlinkSync(file);
+        if (mine || isMovedStackExe(l.target)) { fs.unlinkSync(file); logShortcuts(`Removed Start menu shortcut ${name} (${l.target})`); }
       } catch (e) { if (e && e.code) busy = true; }
     }
   } catch {}
@@ -357,6 +379,7 @@ function removeMovedLoginItems() {
       const m = line.match(/^\s+(localhost-wp\.[0-9a-f]{12})\s+REG_SZ\s+"([^"]+)"/i);
       if (!m || m[1] === APP_ID || !isMovedStackExe(m[2])) continue;
       spawnSync('reg.exe', ['delete', key, '/v', m[1], '/f'], { windowsHide: true, timeout: 10000 });
+      logShortcuts(`Removed sign-in entry ${m[1]} (${m[2]})`);
       spawnSync('reg.exe', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run', '/v', m[1], '/f'], { windowsHide: true, timeout: 10000 });
     }
   } catch {}
@@ -368,20 +391,27 @@ function ensureToastShortcut() {
   renameOldShortcut(OLD_SHORTCUT, SHORTCUT);
   removeStrayStartShortcuts();
   removeMovedLoginItems();
-  try {
-    let ok = false;
-    if (fs.existsSync(SHORTCUT)) {
-      const l = shell.readShortcutLink(SHORTCUT);
-      ok = l.target.toLowerCase() === process.execPath.toLowerCase() && l.appUserModelId === APP_ID;
-    }
-    if (!ok) {
-      ok = shell.writeShortcutLink(SHORTCUT, fs.existsSync(SHORTCUT) ? 'replace' : 'create', {
-        target: process.execPath, appUserModelId: APP_ID, description: `WPRack - ${BASE}`,
-        ...(fs.existsSync(APP_ICO) ? { icon: APP_ICO, iconIndex: 0 } : {}),
-      });
-    }
-    toastReady = ok && Notification.isSupported();
-  } catch { toastReady = false; }
+  try { toastReady = writeStartShortcut() && Notification.isSupported(); } catch { toastReady = false; }
+  // Electron sets up its notifications a moment later and may rewrite the
+  // shortcut its own way (no icon); look once more after that.
+  setTimeout(() => { try { writeStartShortcut(); } catch { } }, 20000);
+}
+
+// The app's Start menu shortcut, with the WPRack icon. It also carries what
+// Electron checks for its notifications (working folder = the exe's folder,
+// and Electron's notification ID once it has added one), so Electron accepts
+// it as it is instead of rewriting it without an icon.
+function writeStartShortcut() {
+  const exeDir = path.dirname(process.execPath);
+  const hasIco = fs.existsSync(APP_ICO);
+  const cur = fs.existsSync(SHORTCUT) ? shell.readShortcutLink(SHORTCUT) : null;
+  const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+  if (cur && same(cur.target, process.execPath) && cur.appUserModelId === APP_ID && same(cur.cwd, exeDir) && (!hasIco || same(cur.icon, APP_ICO))) return true;
+  return shell.writeShortcutLink(SHORTCUT, cur ? 'replace' : 'create', {
+    target: process.execPath, cwd: exeDir, appUserModelId: APP_ID, description: `WPRack - ${BASE}`,
+    ...(cur && cur.toastActivatorClsid ? { toastActivatorClsid: cur.toastActivatorClsid } : {}),
+    ...(hasIco ? { icon: APP_ICO, iconIndex: 0 } : {}),
+  });
 }
 
 let balloonAction = null;
@@ -771,6 +801,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', () => { quitting = true; });
   // However the app ends (tray Quit, closing, Windows sign-out), its dashboard server ends with it.
   app.on('will-quit', stopServer);
+  app.once('will-quit', brandExeAfterQuit);
   app.on('quit', stopServer);
 
   app.whenReady().then(async () => {

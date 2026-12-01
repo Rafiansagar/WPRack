@@ -34,16 +34,17 @@ function Get-StackPathFiles {
 function Format-StackPath([string]$p) { $p.Trim().Trim('"').Replace('/', '\').TrimEnd('\') }
 
 # Stack folders the config files were written for, other than this one. Read
-# from the lines setup writes: MySQL's basedir, Nginx's pid file, PHP's
-# extension_dir and WP-CLI's php.exe. Empty when everything matches.
+# from the lines setup itself writes: MySQL's basedir, Nginx's pid file and
+# PHP's extension_dir. Empty when everything matches, and on a stack that
+# isn't set up yet (a fresh copy has nothing to fix, and Setup must stay open).
 function Get-StoredStackBases {
     $b = $script:BASE
     $found = New-Object Collections.Generic.List[string]
+    if (-not (Test-Path -LiteralPath (Join-Path $b 'mysql\my.ini'))) { return @() }
     $rules = @(
         @('mysql\my.ini',          '(?im)^\s*basedir\s*=\s*"?(.+?)[\\/]mysql"?\s*$'),
         @('nginx\conf\nginx.conf', '(?im)^\s*pid\s+"?(.+?)[\\/]nginx[\\/]logs[\\/]nginx\.pid"?\s*;'),
-        @('php\php.ini',           '(?im)^\s*extension_dir\s*=\s*"?(.+?)[\\/]php[\\/]ext"?\s*$'),
-        @('wp-cli\wp.bat',         '(?i)"([A-Za-z]:[^"]*?)[\\/]php[\\/]php\.exe"')
+        @('php\php.ini',           '(?im)^\s*extension_dir\s*=\s*"?(.+?)[\\/]php[\\/]ext"?\s*$')
     )
     foreach ($r in $rules) {
         $f = Join-Path $b $r[0]
@@ -59,10 +60,10 @@ function Get-StoredStackBases {
 }
 
 # $null, or @{ from = 'E:\localhost-wp'; froms = @(...); to = <this folder> }.
-# Cached until one of the four files above changes (the dashboard asks often).
+# Cached until one of the three files above changes (the dashboard asks often).
 function Get-PathMismatch([switch]$Fresh) {
     $b = $script:BASE
-    $stamp = (@('mysql\my.ini', 'nginx\conf\nginx.conf', 'php\php.ini', 'wp-cli\wp.bat') | ForEach-Object {
+    $stamp = (@('mysql\my.ini', 'nginx\conf\nginx.conf', 'php\php.ini') | ForEach-Object {
         $f = Join-Path $b $_
         if (Test-Path -LiteralPath $f) { (Get-Item -LiteralPath $f).LastWriteTimeUtc.Ticks } else { 0 }
     }) -join ','

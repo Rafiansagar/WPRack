@@ -24,6 +24,10 @@ timeout /t 8 >nul
 goto edge
 
 :run
+rem Gives the exe WPRack's name and icon once (and again after the folder is renamed).
+powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0scripts\helper\brand-electron.ps1"
+rem The WPRack shortcut in this folder, made again if it was deleted.
+if not exist "%~dp0WPRack.lnk" powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$d='%~dp0'; $s=(New-Object -ComObject WScript.Shell).CreateShortcut($d+'WPRack.lnk'); $s.TargetPath=$d+'electron\localhost-wp.exe'; $s.WorkingDirectory=$d+'electron'; $s.IconLocation=$d+'electron\localhost-wp.ico,0'; $s.Description='WPRack Control Panel - '+$d.TrimEnd('\'); $s.Save()"
 start "" "%~dp0electron\localhost-wp.exe"
 goto :eof
 

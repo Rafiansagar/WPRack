@@ -26,5 +26,10 @@
     "url": "https://github.com/electron/electron/releases/download/v{v}/electron-v{v}-win32-x64.zip",
     "file": "electron-v{v}-win32-x64.zip",
     "sums": "https://github.com/electron/electron/releases/download/v{v}/SHASUMS256.txt"
+  },
+  "rcedit": {
+    "version": "2.0.0",
+    "url": "https://github.com/electron/rcedit/releases/download/v{v}/rcedit-x64.exe",
+    "sha256": "3E7801DB1A5EDBEC91B49A24A094AAD776CB4515488EA5A4CA2289C400EADE2A"
   }
 }

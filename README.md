@@ -213,6 +213,8 @@ The app is a portable Electron window (in `electron\`, nothing installed) with a
 
 - Open the app with `WPRack.lnk`, `electron\localhost-wp.exe`, the Start menu entry, or a taskbar pin. Each stack folder is its own app with its own profile (`electron\userdata`) and pin.
 - After the folder is renamed, moved or copied, the app points `WPRack.lnk` and its Start menu entry at the new place and removes the old folder's entries (only when that folder is gone from a drive that is plugged in). A taskbar pin has to be made again.
+- The exe gets the name **WPRack - &lt;folder&gt;** and the WPRack icon, for Task Manager, notifications and the taskbar. Without that, Electron calls itself "Electron" and makes its own Start menu entry with no icon. `scripts\helper\brand-electron.ps1` does it with rcedit, Electron's own tool (checked by SHA-256), only while the app is closed: from `control-panel.bat`, from setup, or right after the app quits when the folder name changed. It patches a copy, checks that the copy starts, then swaps it in.
+- What the app's shortcut clean-up removed is listed in `electron\userdata\shortcuts.log`.
 - **Several stacks on one PC** share ports, so one runs at a time. Each app takes its own port (7070 or the next free one), only counts services whose `.exe` is in its own folder, and refuses **Start** while another stack runs, naming its folder.
 - If the Electron download fails, `control-panel.bat` falls back to an Edge app window. To add or upgrade Electron (checked against its SHA-256 list; version is `electron.version` in `versions.json`):
 
@@ -349,6 +351,7 @@ localhost-wp/
 │     ├─ download.ps1         Download and extract helpers
 │     ├─ versions.ps1         Reads versions.json, finds PHP builds
 │     ├─ get-electron.ps1     Portable Electron (checksum verified)
+│     ├─ brand-electron.ps1   WPRack's name and icon on the Electron exe
 │     ├─ ensure-mail.ps1      Mailpit, php.ini's mail lines, auto_prepend_file
 │     ├─ start-php.ps1        Starts PHP FastCGI with your settings
 │     ├─ tuning.ps1           PHP & MySQL settings: saved, checked, applied

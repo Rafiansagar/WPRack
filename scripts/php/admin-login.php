@@ -4,17 +4,17 @@
 //
 // The dashboard writes a one-time code to config\login-codes\<code>.json:
 // {"site":"<folder>","user":"<login or empty>","expires":<unix time>} and opens
-// http://<site>/?localhost-wp-login=<code>. Once WordPress has loaded, this
+// http://<site>/?wprack-login=<code>. Once WordPress has loaded, this
 // checks the code: it must exist, be for this site, and not have expired. The
 // file is deleted as it is read, so a code works once. A good code logs in as
 // that user (or the site's first administrator) and goes to wp-admin; anything
 // else is ignored and the page loads as usual. No plugin, nothing in the
 // site's files or database: it sets WordPress's own login cookie.
 
-if (PHP_SAPI === 'cli' || !isset($_GET['localhost-wp-login'])) {
+if (PHP_SAPI === 'cli' || !isset($_GET['wprack-login'])) {
     return;
 }
-$localhost_wp_code = (string) $_GET['localhost-wp-login'];
+$localhost_wp_code = (string) $_GET['wprack-login'];
 $localhost_wp_root = isset($_SERVER['DOCUMENT_ROOT']) ? (string) $_SERVER['DOCUMENT_ROOT'] : '';
 if (!preg_match('/^[a-f0-9]{32}$/', $localhost_wp_code)
     || !preg_match('~[\\\\/]sites[\\\\/]([A-Za-z0-9_-]+)[\\\\/]public[\\\\/]?$~', $localhost_wp_root, $localhost_wp_m)) {
