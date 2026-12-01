@@ -16,7 +16,7 @@
   // Apply the saved theme before first paint so the page doesn't flash.
   try { const t = localStorage.getItem('cp-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch { }
   // In the app the Windows title bar is hidden: the page draws a 32 px band at the top instead.
-  if (/Electron\//.test(navigator.userAgent)) document.documentElement.classList.add('in-app');
+  if (/WPRackApp\/|Electron\//.test(navigator.userAgent)) document.documentElement.classList.add('in-app');
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
