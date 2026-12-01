@@ -1,6 +1,6 @@
 <div align="center">
 
-# localhost-wp
+# WPRack
 
 **A portable WordPress development stack for Windows: start the servers, create sites and catch mail and errors from one real-time runner.**
 
@@ -8,7 +8,7 @@
 
 Nginx · MySQL 8.0 · PHP 8.3+ · phpMyAdmin · Mailpit
 
-Release: `v2.9.0`
+Release: `v2.9.0` · formerly **localhost-wp**
 
 ![Sites](./dashboard/dashboard1.png)
 
@@ -18,7 +18,7 @@ Release: `v2.9.0`
 
 ## Contents
 
-- [Why localhost-wp](#why-localhost-wp)
+- [Why WPRack](#why-wprack)
 - [Quick start](#quick-start)
 - [Everyday use](#everyday-use)
 - [Addresses and logins](#addresses-and-logins)
@@ -30,7 +30,7 @@ Release: `v2.9.0`
 
 ---
 
-## Why localhost-wp
+## Why WPRack
 
 | | |
 |---|---|
@@ -40,7 +40,7 @@ Release: `v2.9.0`
 | **See what's wrong** | PHP errors and outgoing HTTP calls from every site are collected, grouped and linked to the code. |
 | **Fast** | OPcache, PHP workers and MySQL cache are adjustable from the app, with live numbers. |
 
-¹ Outside the folder the app keeps only a Start menu shortcut (Windows needs it to show notifications), and a sign-in entry if you turn on **Open localhost-wp when I sign in to Windows**.
+¹ Outside the folder the app keeps only a Start menu shortcut (Windows needs it to show notifications), and a sign-in entry if you turn on **Open WPRack when I sign in to Windows**.
 
 **Requirements:** Windows 10 or later, nothing else. PowerShell is already part of Windows, and you don't need to install PHP, MySQL, XAMPP, Node or anything else first.
 
@@ -60,7 +60,9 @@ Release: `v2.9.0`
 
 4. **Start the stack** and click **New site**. Your WordPress site opens at `http://localhost:9001`.
 
-After the first run you don't need the bat: use `localhost-wp.lnk` in the folder, the Start menu entry, or pin the window to the taskbar.
+After the first run you don't need the bat: use `WPRack.lnk` in the folder, the Start menu entry, or pin the window to the taskbar.
+
+> **Coming from localhost-wp?** Only the name changed. Your folder, sites, databases, settings and taskbar pin stay as they are. The app renames its own shortcuts to WPRack the next time it starts; files inside the stack (`electron\localhost-wp.exe`, `scripts\php\localhost-wp.php` and others) keep their old names on purpose.
 
 ---
 
@@ -209,7 +211,7 @@ The app is a portable Electron window (in `electron\`, nothing installed) with a
 <details>
 <summary>Shortcuts, several stacks, and Electron updates</summary>
 
-- Open the app with `localhost-wp.lnk`, `electron\localhost-wp.exe`, the Start menu entry, or a taskbar pin. Each stack folder is its own app with its own profile (`electron\userdata`) and pin.
+- Open the app with `WPRack.lnk`, `electron\localhost-wp.exe`, the Start menu entry, or a taskbar pin. Each stack folder is its own app with its own profile (`electron\userdata`) and pin.
 - The shortcut holds absolute paths. After moving the folder, run `get-electron.ps1` again and re-pin.
 - **Several stacks on one PC** share ports, so one runs at a time. Each app takes its own port (7070 or the next free one), only counts services whose `.exe` is in its own folder, and refuses **Start** while another stack runs, naming its folder.
 - If the Electron download fails, `control-panel.bat` falls back to an Edge app window. To add or upgrade Electron (checked against its SHA-256 list; version is `electron.version` in `versions.json`):

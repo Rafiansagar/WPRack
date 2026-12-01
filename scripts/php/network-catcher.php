@@ -121,8 +121,8 @@ final class LocalhostWpNetworkCatcher
                 : ($r['mode'] === 'all' ? 'all'
                 : ($r['mode'] === 'slow' && in_array($host, $r['auto'], true) ? 'slow' : ''));
             if ($why !== '') {
-                self::write($call, $url, array('blocked' => $why, 'ms' => 0, 'error' => 'Blocked by localhost-wp'));
-                return new WP_Error('localhost_wp_blocked', sprintf('Blocked by localhost-wp (network catcher): %s', $host));
+                self::write($call, $url, array('blocked' => $why, 'ms' => 0, 'error' => 'Blocked by WPRack'));
+                return new WP_Error('localhost_wp_blocked', sprintf('Blocked by WPRack (network catcher): %s', $host));
             }
         }
         self::$pending[(string) $url][] = $call;

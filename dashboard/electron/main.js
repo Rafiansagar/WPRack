@@ -1,9 +1,9 @@
 // ============================================================================
-//  main.js  -  Electron shell for the localhost-wp Control Panel
+//  main.js  -  Electron shell for the WPRack Control Panel
 //  ----------------------------------------------------------------------------
 //  Portable: Electron sits unzipped in <stack>\electron\ as localhost-wp.exe
 //  (scripts\helper\get-electron.ps1 fetches it). Its resources\app loader
-//  requires this file, so the exe, the localhost-wp shortcut or a taskbar pin
+//  requires this file, so the exe, the WPRack shortcut or a taskbar pin
 //  open the Control Panel with no arguments. Nothing is installed.
 //
 //  The backend is unchanged: dashboard\server\server.ps1 serves the same page
@@ -108,7 +108,7 @@ function createWindow() {
     show: false,
     autoHideMenuBar: true,
     icon: fs.existsSync(APP_ICO) ? APP_ICO : path.join(ICONS, 'icon-192.png'),
-    title: `localhost-wp - ${BASE}`,
+    title: `WPRack - ${BASE}`,
     // No Windows title bar: the page draws a draggable band, and Windows keeps
     // its own minimise / maximise / close buttons (snap layouts included) on top.
     titleBarStyle: 'hidden',
@@ -123,7 +123,7 @@ function createWindow() {
   win.setAppDetails({
     appId: APP_ID,
     relaunchCommand: `"${process.execPath}"`,
-    relaunchDisplayName: `localhost-wp (${path.basename(BASE)})`,
+    relaunchDisplayName: `WPRack (${path.basename(BASE)})`,
     ...(fs.existsSync(APP_ICO) ? { appIconPath: APP_ICO, appIconIndex: 0 } : {}),
   });
 
@@ -182,7 +182,7 @@ function hideToTray() {
   win.hide();
   if (!hintShown && tray) {
     hintShown = true;
-    notify('localhost-wp', 'Still in the tray. Right-click the icon to quit.', 'info', showWindow);
+    notify('WPRack', 'Still in the tray. Right-click the icon to quit.', 'info', showWindow);
   }
 }
 
@@ -213,8 +213,8 @@ async function onWindowClose() {
 async function askOnClose() {
   const { response } = await dialog.showMessageBox(win, {
     type: 'question',
-    title: 'localhost-wp',
-    message: 'Close localhost-wp?',
+    title: 'WPRack',
+    message: 'Close WPRack?',
     detail: 'Your sites keep working while it runs in the tray.',
     buttons: ['Keep running in the tray', 'Stop the stack and quit', 'Cancel'],
     defaultId: 0, cancelId: 2, noLink: true,
@@ -272,10 +272,33 @@ function stopForShutdown() {
 // fails, the tray balloon is used instead.
 //   opts.sticky  stays on screen until closed (fatal errors)
 //   opts.silent  no sound (notices, deprecations)
-const SHORTCUT = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs',
-  `localhost-wp - ${BASE.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim()}.lnk`);
+const START_MENU = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+const SHORTCUT_TAIL = `${BASE.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim()}.lnk`;
+const SHORTCUT = path.join(START_MENU, `WPRack - ${SHORTCUT_TAIL}`);
+// Before the rename to WPRack the shortcut was "localhost-wp - <folder>.lnk".
+const OLD_SHORTCUT = path.join(START_MENU, `localhost-wp - ${SHORTCUT_TAIL}`);
+// The shortcut in the stack folder was localhost-wp.lnk before the rename too.
+const STACK_LNK = path.join(BASE, 'WPRack.lnk');
+const OLD_STACK_LNK = path.join(BASE, 'localhost-wp.lnk');
+
+// Renames this stack's own shortcuts (same exe) to the WPRack names; keeps
+// their icon and target. A shortcut pointing anywhere else is left alone.
+// Two Start menu shortcuts with one app ID make the taskbar fall back to
+// Electron's own icon, so a rename blocked by a busy file is tried again.
+function renameOldShortcut(from, to, tries = 3) {
+  try {
+    if (!fs.existsSync(from)) return;
+    if (shell.readShortcutLink(from).target.toLowerCase() !== process.execPath.toLowerCase()) return;
+    if (fs.existsSync(to)) fs.unlinkSync(from); else fs.renameSync(from, to);
+  } catch {
+    if (tries > 1) setTimeout(() => renameOldShortcut(from, to, tries - 1), 5000);
+  }
+}
+
 let toastReady = false;
 function ensureToastShortcut() {
+  renameOldShortcut(OLD_STACK_LNK, STACK_LNK);
+  renameOldShortcut(OLD_SHORTCUT, SHORTCUT);
   try {
     let ok = false;
     if (fs.existsSync(SHORTCUT)) {
@@ -284,7 +307,7 @@ function ensureToastShortcut() {
     }
     if (!ok) {
       ok = shell.writeShortcutLink(SHORTCUT, fs.existsSync(SHORTCUT) ? 'replace' : 'create', {
-        target: process.execPath, appUserModelId: APP_ID, description: `localhost-wp - ${BASE}`,
+        target: process.execPath, appUserModelId: APP_ID, description: `WPRack - ${BASE}`,
         ...(fs.existsSync(APP_ICO) ? { icon: APP_ICO, iconIndex: 0 } : {}),
       });
     }
@@ -330,7 +353,7 @@ async function jobDone(job, task, afterSeq) {
   try { entries = (await api('GET', `/api/log?after=${afterSeq}`)).entries || []; } catch { }
   const last = [...entries].reverse().find(e => e.level !== 'info') || entries[entries.length - 1];
   if (!last) return;
-  notify(`localhost-wp - ${(DONE[job] || (() => job))(task)}`, String(last.msg).trim(), last.level, showWindow);
+  notify(`WPRack - ${(DONE[job] || (() => job))(task)}`, String(last.msg).trim(), last.level, showWindow);
 }
 
 // A new email in the mail catcher: one notification per poll, naming the newest
@@ -532,7 +555,7 @@ async function checkUpdate() {
   if (seen === update.version) return;
   try { fs.writeFileSync(seenFile, update.version); } catch { }
   const url = update.url;
-  notify('localhost-wp - update available', `Version ${update.version} is out (you have ${have}). Click to open the release page.`, 'info',
+  notify('WPRack - update available', `Version ${update.version} is out (you have ${have}). Click to open the release page.`, 'info',
     () => shell.openExternal(url));
 }
 
@@ -558,7 +581,7 @@ async function toggleMailCatcher() {
   const on = !st.mail.enabled;
   const { response } = await dialog.showMessageBox({
     type: on ? 'question' : 'warning',
-    title: 'localhost-wp',
+    title: 'WPRack',
     message: on ? 'Turn the mail catcher on?' : 'Turn the mail catcher off?',
     detail: (on
       ? 'Mail from your sites lands in the local inbox and nothing goes out, SMTP plugins included.'
@@ -585,7 +608,7 @@ function buildMenu() {
   const blocked = st && (st.foreign || []).length;
 
   tray.setImage(trayImage(trayKind(st)));
-  tray.setToolTip(`localhost-wp - ${BASE}\n${statusText(st)}`.slice(0, 127));
+  tray.setToolTip(`WPRack - ${BASE}\n${statusText(st)}`.slice(0, 127));
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: BASE, enabled: false },
     { label: statusText(st), enabled: false },
@@ -635,7 +658,7 @@ async function stopAndQuit() {
   if (settings && settings.stopBackup === 'ask') {
     const { response } = await dialog.showMessageBox(win, {
       type: 'question',
-      title: 'localhost-wp',
+      title: 'WPRack',
       message: 'Back up the databases before stopping?',
       detail: "Backups go to each site's sql folder.",
       buttons: ['Back up and quit', "Don't back up", 'Cancel'],
@@ -685,7 +708,7 @@ if (!app.requestSingleInstanceLock()) {
       await readToken();
       try { settings = await api('GET', '/api/settings'); } catch { }
     } catch (e) {
-      dialog.showErrorBox('localhost-wp', `The Control Panel could not start.\n\n${e.message}`);
+      dialog.showErrorBox('WPRack', `The Control Panel could not start.\n\n${e.message}`);
       app.exit(1);
       return;
     }

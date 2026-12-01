@@ -129,7 +129,7 @@ function Write-TuningIni([string]$Base) {
         return $null
     }
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $text = "; Written by localhost-wp from config\php-tuning.json (the Stack page's PHP & MySQL settings).`r`n; PHP reads it after php.ini. Change these on the Stack page, not here.`r`n" + ($lines -join "`r`n") + "`r`n"
+    $text = "; Written by WPRack from config\php-tuning.json (the Stack page's PHP & MySQL settings).`r`n; PHP reads it after php.ini. Change these on the Stack page, not here.`r`n" + ($lines -join "`r`n") + "`r`n"
     [IO.File]::WriteAllText($file, $text, (New-Object Text.UTF8Encoding $false))
     return $dir
 }

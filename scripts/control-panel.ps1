@@ -1,5 +1,5 @@
 ﻿# ============================================================================
-#  localhost-wp Control Panel  -  GUI ONLY
+#  WPRack Control Panel  -  GUI ONLY
 #  ----------------------------------------------------------------------------
 #  Actions live in dot-sourced modules so they are easy to edit:
 #     cp-core.ps1   - utilities + data (log, checks, db/site lists, helpers)
@@ -199,7 +199,7 @@ function Resize-Rows {
 #  UI
 # ============================================================================
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'localhost-wp Control Panel'
+$form.Text = 'WPRack Control Panel'
 $form.Size = New-Object System.Drawing.Size(930, 790)
 $form.StartPosition = 'CenterScreen'
 $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)

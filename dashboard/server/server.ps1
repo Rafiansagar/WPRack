@@ -1,5 +1,5 @@
 # ============================================================================
-#  server.ps1  -  localhost-wp web dashboard (no install; .NET HttpListener)
+#  server.ps1  -  WPRack web dashboard (no install; .NET HttpListener)
 #  ----------------------------------------------------------------------------
 #  Serves index.html on http://localhost:<Port>/ and a small JSON API that
 #  calls the stack's own scripts\cp-*.ps1 functions (via bridge.ps1).
@@ -36,8 +36,8 @@ if (-not $Base) {
 }
 if (-not (Test-Stack $Base)) {
     [System.Windows.Forms.MessageBox]::Show(
-        "No localhost-wp stack found above:`r`n$Root`r`n`r`nKeep the dashboard folder inside the stack folder, or write the stack path in dashboard\base.txt.",
-        'localhost-wp dashboard', 'OK', 'Error') | Out-Null
+        "No WPRack stack found above:`r`n$Root`r`n`r`nKeep the dashboard folder inside the stack folder, or write the stack path in dashboard\base.txt.",
+        'WPRack dashboard', 'OK', 'Error') | Out-Null
     exit 1
 }
 $Base = (Resolve-Path -LiteralPath $Base).Path
@@ -84,7 +84,7 @@ for ($p = $Port; $p -lt $Port + 30; $p++) {
 if (-not $listener) {
     [System.Windows.Forms.MessageBox]::Show(
         "No free port for the dashboard between $Port and $($Port + 29).",
-        'localhost-wp dashboard', 'OK', 'Error') | Out-Null
+        'WPRack dashboard', 'OK', 'Error') | Out-Null
     exit 1
 }
 $url = "http://localhost:$Port/"
@@ -520,7 +520,7 @@ function Set-WpDebug([string]$name, [string]$key, [bool]$on) {
 # Read by the page (Settings) and by the Electron shell through /api/status:
 # start with Windows, what closing the window does, backups on stop, notifications.
 $script:SettingsDefaults = [ordered]@{
-    startup      = $false   # open localhost-wp when signing in to Windows
+    startup      = $false   # open WPRack when signing in to Windows
     startupStack = $true    # ...and start the stack
     startupShow  = $false   # ...and show the window (off: tray only)
     closeAction  = 'tray'   # tray | ask | stop

@@ -35,6 +35,7 @@ back/
 /_electron.zip.part
 /_electron_tmp/
 /localhost-wp.lnk
+/WPRack.lnk
 
 # The "php/" rule above is for the PHP binaries; this folder is the stack's own code
 !/scripts/php/

@@ -1,6 +1,6 @@
 @echo off
 rem ===========================================================================
-rem  localhost-wp Control Panel - launcher
+rem  WPRack Control Panel - launcher
 rem  Opens the Control Panel in its own window: electron\localhost-wp.exe
 rem  (portable Electron). After the first run that exe, the localhost-wp
 rem  shortcut in this folder, or a taskbar pin open it directly; this bat is
@@ -10,7 +10,7 @@ rem  window instead. Nothing is installed either way.
 rem ===========================================================================
 if exist "%~dp0electron\localhost-wp.exe" goto run
 
-title localhost-wp - getting the Control Panel window
+title WPRack - getting the Control Panel window
 echo.
 echo  The Control Panel window (portable Electron) is not in this stack yet.
 echo  Getting it once into %~dp0electron\
