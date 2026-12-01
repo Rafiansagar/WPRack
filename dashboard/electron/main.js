@@ -26,7 +26,7 @@ const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 
 // Releases are checked here; the installed version is <stack>\VERSION.
-const UPDATE_REPO = 'Rafiansagar/localhost-wp';
+const UPDATE_REPO = 'Rafiansagar/WPRack';
 
 const DASH   = path.resolve(__dirname, '..');      // <stack>\dashboard
 const BASE   = path.resolve(DASH, '..');           // <stack>

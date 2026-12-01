@@ -51,7 +51,7 @@ Release: `v3.0.1` · formerly **localhost-wp**
 1. **Get the code**
 
    ```
-   git clone https://github.com/Rafiansagar/localhost-wp.git
+   git clone https://github.com/Rafiansagar/WPRack.git
    ```
 
 2. **Open the app.** Double-click **`control-panel.bat`**.
