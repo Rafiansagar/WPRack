@@ -18,6 +18,7 @@ switch ($Action) {
     'delete'        { Invoke-DeleteSite $Arg }
     'clone'         { Invoke-CloneSite $Arg }
     'db-clean'      { Invoke-DbClean $Arg }
+    'fix-paths'     { Invoke-FixPaths $Arg }
     'mail-on'       { Set-MailCatcher $true }
     'mail-off'      { Set-MailCatcher $false }
     'tuning'        { Set-StackTuning $Arg }

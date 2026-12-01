@@ -67,3 +67,4 @@ back/
 # New site's saved copy of WordPress, reused for a day
 /_wordpress-latest.zip
 /_wordpress-latest.zip.part
+/config/path-fix-backup/

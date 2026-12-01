@@ -700,6 +700,19 @@
   </form>
 </dialog>
 
+<dialog id="pathsDlg">
+  <form method="dialog">
+    <h3>Fix paths</h3>
+    <p>Changes <code id="pathsFrom"></code> to <code id="pathsTo"></code> in the stack's Nginx, MySQL, PHP and WP-CLI settings, then starts the stack. The old files are kept in <code>config\path-fix-backup</code>.</p>
+    <label class="check"><input type="checkbox" name="db" checked><span><b>Also fix the folder path in site databases</b><span class="meta">Only sites whose database holds the old path, for example a plugin's saved settings. Each one is backed up first.</span></span></label>
+    <p class="note">Pin the app to the taskbar again afterwards; Windows ties a pin to the old folder.</p>
+    <div class="foot">
+      <button class="btn quiet" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" value="ok">Fix paths and start</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="cloneDlg">
   <form method="dialog">
     <h3>Clone <span class="clone-src"></span></h3>
@@ -763,6 +776,7 @@
     'new-site': n => `Creating ${n}`, backup: n => `Backing up ${n}`, delete: n => `Deleting ${n}`,
     clone: n => `Cloning ${String(n).split('|')[0]} to ${String(n).split('|')[1]}`,
     'db-clean': n => `Cleaning up ${String(n).split('|')[0]}`,
+    'fix-paths': () => 'Fixing paths',
     'mail-on': () => 'Turning mail catcher on', 'mail-off': () => 'Turning mail catcher off',
   };
 
@@ -886,6 +900,7 @@
     if (s.busy) return ['busy', `${TASK_LABEL[s.busy]?.(s.task) ?? 'Working'}…`, s.progress?.text || ''];
     if (!s.setup) return ['off', 'Not set up yet', 'Download the parts it needs'];
     if ((s.foreign || []).length) return ['blocked', "Can't start", 'Another stack is using the ports'];
+    if (s.moved) return ['blocked', 'Folder moved', 'Fix paths to start'];
     const up = Object.entries(svcs()).filter(([, v]) => v).map(([k]) => SVC[k]);
     const down = Object.entries(svcs()).filter(([, v]) => !v).map(([k]) => SVC[k]);
     const live = (state.sites || []).filter(x => x.server === 'live').length;
@@ -901,6 +916,7 @@
     if (!s) btn = '<button class="btn sm" disabled>Checking…</button>';
     else if (s.busy) btn = '<button class="btn sm" disabled>Working…</button>';   // the job's name is in the title above
     else if (!s.setup) btn = '<button class="btn sm primary" data-act="setup">Set up</button>';
+    else if (s.moved) btn = '<button class="btn sm primary" data-act="fixpaths">Fix paths</button>';
     else if (allUp()) btn = `<button class="btn sm" data-act="stop">${ic('stop', 12)}Stop</button>`;
     else btn = `<button class="btn sm primary" data-act="start" ${(s.foreign || []).length ? 'disabled' : ''}>${ic('play', 12)}Start</button>`;
     box.innerHTML = `<span class="dot" aria-hidden="true"></span><b>${esc(title)}</b><small>${esc(sub) || '&nbsp;'}</small>
@@ -924,6 +940,8 @@
       const mail = s.mail || {};
       if ((s.foreign || []).length)
         html = `<div class="strip" role="alert">${ic('warn')}<span><b>Another stack is running</b> from ${esc(fmt(s.foreign.map(f => `${f.root} (${fmt(f.parts)})`)))}. It uses the same ports, so stop it from its own window before starting this one.</span></div>`;
+      else if (s.moved && s.busy !== 'fix-paths')
+        html = `<div class="strip warn" role="alert">${ic('warn')}<span><b>This stack folder was moved</b> from <code>${esc(s.moved.from)}</code> to <code>${esc(s.moved.to)}</code>. Its settings still point at the old folder, so it can't start until the paths are fixed.</span><span class="acts"><button class="btn sm primary" data-act="fixpaths" ${s.busy ? 'disabled' : ''}>Fix paths</button></span></div>`;
       else if (!s.setup && s.busy !== 'setup')
         html = `<div class="strip info" role="status">${ic('dl')}<span><b>One step before your first site.</b> The stack downloads its parts once into this folder.</span><span class="acts"><button class="btn sm primary" data-act="setup">Set up</button></span></div>`;
       else if (missing.length && s.busy !== 'setup')
@@ -1016,6 +1034,7 @@
     const s = st();
     if (a === 'setup') return openSetup();
     if (a === 'start') return act('POST', '/api/stack/start');
+    if (a === 'fixpaths') return askFixPaths();
     if (a === 'stop') {
       const pref = state.settings?.stopBackup || s?.settings?.stopBackup || 'backup';
       if (pref === 'ask') return askStop();
@@ -1039,6 +1058,17 @@
     d.addEventListener('close', () => {
       if (d.returnValue === 'backup') act('POST', '/api/stack/stop', { backup: true });
       if (d.returnValue === 'nobackup') act('POST', '/api/stack/stop', { backup: false });
+    }, { once: true });
+  }
+  // Moved stack folder: rewrite the old path in the config files, then start.
+  function askFixPaths() {
+    const s = st(); if (!s?.moved) return;
+    const d = $('#pathsDlg'), f = d.querySelector('form');
+    $('#pathsFrom').textContent = s.moved.from;
+    $('#pathsTo').textContent = s.moved.to;
+    f.reset(); d.returnValue = ''; d.showModal();
+    d.addEventListener('close', () => {
+      if (d.returnValue === 'ok') act('POST', '/api/stack/fix-paths', { databases: f.db.checked });
     }, { once: true });
   }
   function openNewSite() {

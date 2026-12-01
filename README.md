@@ -212,7 +212,7 @@ The app is a portable Electron window (in `electron\`, nothing installed) with a
 <summary>Shortcuts, several stacks, and Electron updates</summary>
 
 - Open the app with `WPRack.lnk`, `electron\localhost-wp.exe`, the Start menu entry, or a taskbar pin. Each stack folder is its own app with its own profile (`electron\userdata`) and pin.
-- The shortcut holds absolute paths. After moving the folder, run `get-electron.ps1` again and re-pin.
+- After the folder is renamed, moved or copied, the app points `WPRack.lnk` and its Start menu entry at the new place and removes the old folder's entries (only when that folder is gone from a drive that is plugged in). A taskbar pin has to be made again.
 - **Several stacks on one PC** share ports, so one runs at a time. Each app takes its own port (7070 or the next free one), only counts services whose `.exe` is in its own folder, and refuses **Start** while another stack runs, naming its folder.
 - If the Electron download fails, `control-panel.bat` falls back to an Edge app window. To add or upgrade Electron (checked against its SHA-256 list; version is `electron.version` in `versions.json`):
 
@@ -253,6 +253,21 @@ It cleans up after itself, so try the same name again. A download is retried 3 t
 <summary><b>Start refuses because another stack is running</b></summary>
 
 Stacks share ports. Stop the other one from its own app (the message names its folder).
+
+</details>
+
+<details>
+<summary><b>Renamed, moved or copied the stack folder</b></summary>
+
+Setup writes the folder's full path into the Nginx, MySQL, PHP and WP-CLI settings. Quit the app, rename or move the folder, then open the app from the new place with `control-panel.bat` (the old shortcuts point at the old folder).
+
+The app sees that the settings point elsewhere, says where the folder was moved from, and offers **Fix paths** instead of **Start**:
+
+- The old path is changed to the new one in `nginx\conf\nginx.conf`, every site's `config\nginx\*.conf`, `mysql\my.ini`, `php\php.ini`, `config\php-ini\*.ini` and `wp-cli\wp.bat`. Nothing else is touched, and a neighbour like `E:\localhost-wp-8.5` never matches `E:\localhost-wp`.
+- Each changed file is copied to `config\path-fix-backup\<time>\` first. If one can't be written, the ones already changed are put back.
+- Then the stack starts. With **Also fix the folder path in site databases** ticked, each site whose database holds the old path (a plugin's saved settings, for example) is backed up to its `sql` folder and updated, serialized data included. Only this stack's own MySQL is used.
+
+Pin the app to the taskbar again afterwards. Shortcuts you copied elsewhere yourself, and a caching plugin's own files, may still name the old folder.
 
 </details>
 
@@ -317,6 +332,7 @@ localhost-wp/
 │  ├─ cp-core.ps1             Utilities, status checks
 │  ├─ cp-stack.ps1            Start, stop, reload, PHP & MySQL settings
 │  ├─ cp-sites.ps1            New site, backup, delete
+│  ├─ cp-paths.ps1            Fix paths after the stack folder is renamed or moved
 │  ├─ control-panel.ps1       Old WinForms GUI (no longer launched)
 │  ├─ php/
 │  │  ├─ localhost-wp.php     Loaded before every request; loads the catchers that are on

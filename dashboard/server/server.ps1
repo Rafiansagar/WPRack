@@ -1001,6 +1001,10 @@ function Read-Body($req) {
 }
 
 function Send-Started($ctx, [string]$action, [string]$arg = '') {
+    if ($action -notin 'fix-paths', 'stop', 'stop-nobackup' -and (Get-PathMismatch)) {
+        Send-Error $ctx 409 'This stack folder was moved. Fix paths first.'
+        return
+    }
     if (Start-Op $action $arg) { Send-Json $ctx @{ started = $action } 202 }
     else { Send-Error $ctx 409 "Busy with '$($shared.Busy)'. Wait for it to finish." }
 }
@@ -1084,6 +1088,7 @@ function Handle-Request($ctx) {
                 errors   = Get-ErrorSummary
                 network  = Get-NetworkSummary
                 foreign  = $foreign
+                moved    = Get-PathMismatch
                 busy     = $shared.Busy
                 task     = $script:opArg
                 progress = if ($shared.Busy -eq 'new-site') { Get-NewSiteProgress $script:opArg } else { $shared.Progress }
@@ -1299,6 +1304,11 @@ function Handle-Request($ctx) {
             return
         }
         '^POST /api/stack/start$'  { Send-Started $ctx 'start'; return }
+        '^POST /api/stack/fix-paths$' {
+            $body = Read-Body $req
+            Send-Started $ctx 'fix-paths' $(if ($body -and $body.databases -eq $false) { '0' } else { '1' })
+            return
+        }
         '^POST /api/stack/reload$' { Send-Started $ctx 'reload'; return }
         '^POST /api/stack/stop$' {
             $body = Read-Body $req

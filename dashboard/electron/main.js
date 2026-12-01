@@ -295,10 +295,40 @@ function renameOldShortcut(from, to, tries = 3) {
   }
 }
 
+// A WPRack exe that is gone because its stack folder was renamed or moved:
+// <folder>\electron\localhost-wp.exe, missing, on a drive that IS present.
+// (A stack on an unplugged USB drive is not gone, so its entries are kept.)
+function isMovedStackExe(target) {
+  const t = String(target || '');
+  if (!/\\electron\\localhost-wp\.exe$/i.test(t)) return false;
+  try { return fs.existsSync(path.parse(t).root) && !fs.existsSync(t); } catch { return false; }
+}
+
+// The shortcut in the stack folder belongs to this folder's app, so after a
+// rename, move or copy it is pointed at this exe again (and an old-named
+// localhost-wp.lnk becomes WPRack.lnk). Only shortcuts to a WPRack exe.
+function fixStackShortcut() {
+  const ours = t => /\\electron\\localhost-wp\.exe$/i.test(String(t || ''));
+  try {
+    if (fs.existsSync(OLD_STACK_LNK) && ours(shell.readShortcutLink(OLD_STACK_LNK).target)) {
+      if (fs.existsSync(STACK_LNK)) fs.unlinkSync(OLD_STACK_LNK); else fs.renameSync(OLD_STACK_LNK, STACK_LNK);
+    }
+    if (!fs.existsSync(STACK_LNK)) return;
+    const l = shell.readShortcutLink(STACK_LNK);
+    if (!ours(l.target) || l.target.toLowerCase() === process.execPath.toLowerCase()) return;
+    shell.writeShortcutLink(STACK_LNK, 'replace', {
+      target: process.execPath, cwd: path.dirname(process.execPath), description: `WPRack Control Panel - ${BASE}`,
+      ...(fs.existsSync(APP_ICO) ? { icon: APP_ICO, iconIndex: 0 } : {}),
+    });
+  } catch {}
+}
+
 // Windows names the taskbar button and picks its icon from a Start menu
 // shortcut carrying the app's ID. Any other shortcut with this app's ID and
 // exe (an old-named one, or a stray "Electron.lnk" with no icon) can win
-// instead, so those are removed. Shortcuts for anything else are left alone.
+// instead, so those are removed, and so are shortcuts left by a stack folder
+// that was renamed or moved (isMovedStackExe). Shortcuts for anything else
+// are left alone.
 function removeStrayStartShortcuts(tries = 3) {
   let busy = false;
   try {
@@ -308,18 +338,36 @@ function removeStrayStartShortcuts(tries = 3) {
       if (file.toLowerCase() === SHORTCUT.toLowerCase()) continue;
       try {
         const l = shell.readShortcutLink(file);
-        if (l.appUserModelId === APP_ID && String(l.target).toLowerCase() === process.execPath.toLowerCase()) fs.unlinkSync(file);
+        const mine = l.appUserModelId === APP_ID && String(l.target).toLowerCase() === process.execPath.toLowerCase();
+        if (mine || isMovedStackExe(l.target)) fs.unlinkSync(file);
       } catch (e) { if (e && e.code) busy = true; }
     }
   } catch {}
   if (busy && tries > 1) setTimeout(() => removeStrayStartShortcuts(tries - 1), 5000);
 }
 
+// "Open at sign-in" entries are named after the app ID, which comes from the
+// stack folder's path; a renamed or moved stack leaves its old entry behind,
+// pointing at an exe that is gone. Those (and only those) are removed.
+function removeMovedLoginItems() {
+  const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+  try {
+    const out = spawnSync('reg.exe', ['query', key], { encoding: 'utf8', windowsHide: true, timeout: 10000 }).stdout || '';
+    for (const line of out.split(/\r?\n/)) {
+      const m = line.match(/^\s+(localhost-wp\.[0-9a-f]{12})\s+REG_SZ\s+"([^"]+)"/i);
+      if (!m || m[1] === APP_ID || !isMovedStackExe(m[2])) continue;
+      spawnSync('reg.exe', ['delete', key, '/v', m[1], '/f'], { windowsHide: true, timeout: 10000 });
+      spawnSync('reg.exe', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run', '/v', m[1], '/f'], { windowsHide: true, timeout: 10000 });
+    }
+  } catch {}
+}
+
 let toastReady = false;
 function ensureToastShortcut() {
-  renameOldShortcut(OLD_STACK_LNK, STACK_LNK);
+  fixStackShortcut();
   renameOldShortcut(OLD_SHORTCUT, SHORTCUT);
   removeStrayStartShortcuts();
+  removeMovedLoginItems();
   try {
     let ok = false;
     if (fs.existsSync(SHORTCUT)) {
@@ -364,6 +412,7 @@ const DONE = { start: () => 'Start stack', stop: () => 'Stop stack', 'stop-nobac
   setup: () => 'Setup', 'new-site': n => `New site: ${n}`, backup: n => `Backup: ${n}`, delete: n => `Delete site: ${n}`,
   clone: n => `Clone site: ${String(n).split('|')[1] || n}`,
   'db-clean': n => `Clean up database: ${String(n).split('|')[0]}`,
+  'fix-paths': () => 'Fix paths',
   'mail-on': () => 'Mail catcher on', 'mail-off': () => 'Mail catcher off' };
 
 // A job just finished: tell how it went, unless the window is in front.
@@ -582,13 +631,14 @@ async function checkUpdate() {
 
 // ---- tray ------------------------------------------------------------------
 const LABEL = { start: 'Starting stack', stop: 'Stopping stack', 'stop-nobackup': 'Stopping stack', reload: 'Reloading Nginx',
-  setup: 'Running setup', 'new-site': 'Creating site', backup: 'Backing up', delete: 'Deleting site', clone: 'Cloning site', 'db-clean': 'Cleaning up database',
+  setup: 'Running setup', 'new-site': 'Creating site', backup: 'Backing up', delete: 'Deleting site', clone: 'Cloning site', 'db-clean': 'Cleaning up database', 'fix-paths': 'Fixing paths',
   'mail-on': 'Turning mail catcher on', 'mail-off': 'Turning mail catcher off' };
 
 function statusText(st) {
   if (!st) return 'Dashboard not reachable';
   if (st.busy) return `${LABEL[st.busy] || 'Working'}...`;
   if ((st.foreign || []).length) return `Another stack running: ${st.foreign[0].root}`;
+  if (st.moved) return 'Folder moved: open the window and click Fix paths';
   if (!st.setup) return 'Setup needed';
   const up = Object.values(st.services).filter(Boolean).length;
   return up === 3 ? 'All services running' : up ? `${up} of 3 services running` : 'Stack stopped';
