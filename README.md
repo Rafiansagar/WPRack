@@ -105,7 +105,13 @@ The tray icon starts and stops the stack, opens phpMyAdmin and the inbox, and sh
 - **Clone site** (in a site's **⋯** menu) copies a site's files and database under a new name and port, for example to test a plugin update on a copy. The original is only read.
   - Its addresses are changed to the new port everywhere in the database, including serialized data (widgets, theme and plugin settings) and the escaped form page builders use, so nothing breaks. Folder paths saved by plugins are updated too.
   - `node_modules` folders are left out unless you tick **Include node_modules**: the site runs without them, and `npm install` rebuilds them. `vendor` and `.git` are copied; cache folders (`wp-content/cache`, Elementor's CSS) are skipped and rebuild themselves.
+  - **Clean up the copy's database** (ticked by default) cleans the copy, never the original, before its addresses are changed, then optimizes its tables. See below for what it removes.
+  - The database is copied as table files (MySQL's transportable tablespaces), which is fast even on a hard disk; each table of the original is paused for writes only while its file is copied.
   - If it fails, it removes the new folder, database and Nginx config.
+- **Clean up database** (in a site's **⋯** menu) removes WordPress's leftovers from that site: revisions beyond the latest 3 per post (or 0, 1, 5, 10), auto-drafts, trashed posts and comments, spam, orphaned post, comment and term data, and expired transients. It can then optimize the tables, rebuilding them at their real size (deleting rows alone doesn't shrink MySQL's files).
+  - The dialog counts each item first; nothing is removed until you confirm.
+  - A backup always runs first, into `sites\<site>\sql\`, and nothing is cleaned if it fails.
+  - Only WordPress's own leftovers are touched: plugin tables, settings, users and unexpired transients never are. Each item is all or nothing, and an optimized table is swapped in only when its rebuild is complete.
 - **Backups:** databases are backed up when you stop the stack (or ask each time, set in **Settings**), and on demand per site. They go to `sites\<site>\sql\`, keeping the latest two.
 
 ### Mail catcher
@@ -174,13 +180,15 @@ Change them in **Settings > PHP & MySQL**; see the live numbers on the **Stack**
 | PHP workers | Requests PHP handles at once. When all are busy, requests wait, and Nginx gives a 504 after 60 s. |
 | Memory limit, upload size, execution time | PHP's `memory_limit`, `upload_max_filesize` / `post_max_size` (and Nginx's body limit), `max_execution_time`. |
 | MySQL cache | `innodb_buffer_pool_size`, changed live without a restart. |
+| MySQL mode | **WordPress-friendly** (the default) accepts WordPress's `0000-00-00` dates, so database dumps from XAMPP, hosts and plugins import in phpMyAdmin. **MySQL 8 strict** refuses them ("Invalid default value"). Sites work the same either way; changed live. |
 
 Nothing is changed by default: each setting shows the stack's own value until you change it, and **Reset** puts it back. A PHP change restarts PHP for about a second.
 
 <details>
 <summary>How the settings are applied</summary>
 
-- A fresh setup gives: OPcache off, 4 workers, memory limit 128M, execution time 30 s, uploads 64M, MySQL cache 128M.
+- A fresh setup gives: OPcache off, 4 workers, memory limit 128M, execution time 30 s, uploads 64M, MySQL cache 128M, WordPress-friendly MySQL mode.
+- **Moving databases:** the stack's MySQL starts with `sql_mode` `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` (as XAMPP's MariaDB and most WordPress hosts), and setup sets `collation-server=utf8mb4_unicode_ci`, so tables use collations XAMPP, MariaDB and hosting servers all know. Dumps go both ways without edits.
 - Only changed settings are saved, in `config\php-tuning.json`. `php.ini` and `my.ini` are never edited, so setup and PHP version switches don't undo them.
 - PHP reads them from `config\php-ini\localhost-wp.ini` after `php.ini` (`PHP_INI_SCAN_DIR`, set by `start-php.ps1`). MySQL gets `--innodb-buffer-pool-size` at start and `SET GLOBAL` while running. The upload size also sets Nginx's `client_max_body_size`.
 - OPcache turned on here checks files for changes on every request (`opcache.revalidate_freq=0`). **Clear cache** empties memory and the `opcache-cache` folder.
@@ -313,6 +321,8 @@ localhost-wp/
 │  │  ├─ network-catcher.php  Records (and can block) outgoing calls
 │  │  ├─ mail-catcher.php     Keeps WordPress mail in the catcher
 │  │  ├─ ini-values.php       Reads php.ini's values for the settings page
+│  │  ├─ clone-db.php         Copies a site's database table by table, as files
+│  │  ├─ db-clean.php         Counts, cleans and optimizes a site's database (Clean up, Clone)
 │  │  └─ clone-replace.php    Changes a cloned site's addresses, serialized data kept intact
 │  └─ helper/
 │     ├─ setup.ps1            First-time setup

@@ -24,6 +24,22 @@ $script:TuningSpec = [ordered]@{
     uploadMax     = @('8M', '32M', '64M', '128M', '256M', '512M', '1G')
     maxExecution  = @(30, 60, 120, 300, 0)                     # seconds, 0 = no limit; Nginx waits 300 for WordPress
     mysqlBuffer   = @(128, 256, 512, 1024, 2048)               # MB
+    mysqlMode     = @('wordpress', 'strict')                   # sql_mode, see $script:TuningSqlModes
+}
+# MySQL's sql_mode. The stack runs 'wordpress' unless 'strict' is picked: MySQL 8's own
+# default refuses WordPress's '0000-00-00 00:00:00' date defaults (NO_ZERO_DATE,
+# NO_ZERO_IN_DATE), so dumps from XAMPP, hosts and plugins fail to import in phpMyAdmin.
+# 'wordpress' is what XAMPP's MariaDB and most WordPress hosts run. WordPress sets its
+# own mode for its connections, so sites behave the same with either.
+$script:TuningSqlModes = @{
+    wordpress = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'
+    strict    = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'
+}
+$script:TuningDefaultSqlMode = 'wordpress'
+function Get-TuningSqlMode([string]$Base) {
+    $t = Get-Tuning $Base
+    $k = if ($t.Contains('mysqlMode')) { $t.mysqlMode } else { $script:TuningDefaultSqlMode }
+    return $script:TuningSqlModes[$k]
 }
 $script:TuningPhpKeys = @('opcache', 'opcacheKeep', 'opcacheMemory', 'opcacheFiles', 'workers', 'memoryLimit', 'uploadMax', 'maxExecution')
 $script:TuningDefaultWorkers = 4          # start-php.ps1's own number
@@ -153,6 +169,7 @@ function Format-TuningValue([string]$key, $v) {
     if ($key -in 'opcacheMemory', 'mysqlBuffer') { if ([int]$v -ge 1024) { return "$([int]$v / 1024) GB" } else { return "$v MB" } }
     if ($key -eq 'opcacheFiles') { return ('{0:N0} files' -f [int]$v) }
     if ($key -in 'memoryLimit', 'uploadMax') { if ("$v" -eq '-1') { return 'no limit' } else { return ("$v" -replace '(?i)G$', ' GB' -replace '(?i)M$', ' MB') } }
+    if ($key -eq 'mysqlMode') { if ($v -eq 'strict') { return 'MySQL 8 strict' } else { return 'WordPress-friendly' } }
     if ($key -eq 'maxExecution') { if ([int]$v -eq 0) { return 'no limit' } else { return "$v seconds" } }
     return "$v"
 }
@@ -201,6 +218,7 @@ function Get-TuningStock([string]$Base) {
     }
     $my = Join-Path $Base 'mysql\my.ini'
     $stock.mysqlBuffer = 128
+    $stock.mysqlMode = $script:TuningDefaultSqlMode
     if (Test-Path $my) {
         $m = [regex]::Match([IO.File]::ReadAllText($my), '(?m)^\s*innodb[_-]buffer[_-]pool[_-]size\s*=\s*(\S+)')
         if ($m.Success) { $mb = ConvertTo-TuningMB $m.Groups[1].Value; if ($mb) { $stock.mysqlBuffer = $mb } }

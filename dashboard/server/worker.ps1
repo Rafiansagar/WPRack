@@ -17,6 +17,7 @@ switch ($Action) {
     'backup'        { Invoke-Backup $Arg }
     'delete'        { Invoke-DeleteSite $Arg }
     'clone'         { Invoke-CloneSite $Arg }
+    'db-clean'      { Invoke-DbClean $Arg }
     'mail-on'       { Set-MailCatcher $true }
     'mail-off'      { Set-MailCatcher $false }
     'tuning'        { Set-StackTuning $Arg }

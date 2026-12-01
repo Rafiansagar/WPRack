@@ -115,61 +115,90 @@ function lwp_value_replace($v, $from, $to)
     return str_replace($from, $to, $v);
 }
 
-$read  = lwp_connect($port, $db);
-$write = lwp_connect($port, $db);
+// One connection, reading each table in key order a page at a time with no
+// filter in SQL; values are checked in PHP with a byte search. Asking MySQL for
+// matching rows meant ~20 LIKE '%...%' per text column, each a case-insensitive
+// Unicode comparison (utf8mb4_unicode_ci), which was far slower than strpos().
+$c = lwp_connect($port, $db);
+// A fresh copy needs no binary log, and a commit per chunk instead of per row
+// saves a disk flush for every changed row.
+$c->query('SET SESSION sql_log_bin = 0');
+$c->autocommit(false);
+ini_set('memory_limit', '-1');
+$chunk = 1000;
 $textTypes = array('char', 'varchar', 'tinytext', 'text', 'mediumtext', 'longtext', 'json');
 $tables = 0;
 $rows = 0;
 $skipped = array();
+$qt = function ($x) { return '`' . str_replace('`', '``', $x) . '`'; };
 
-$res = $read->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'");
+$res = $c->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'");
 $names = array();
 while ($r = $res->fetch_row()) $names[] = $r[0];
 $res->free();
 
-foreach ($names as $table) {
+// Writes the changed columns of one row; returns true when something changed.
+$update = function ($table, $pk, $cols, $row) use ($c, $qt, $from, $to) {
+    $set = array();
+    $vals = array();
+    foreach ($cols as $col) {
+        if ($row[$col] === null) continue;
+        $new = lwp_value_replace($row[$col], $from, $to);
+        if ($new !== $row[$col]) { $set[] = $qt($col) . ' = ?'; $vals[] = $new; }
+    }
+    if (!$set) return false;
+    $where = array();
+    foreach ($pk as $p) { $where[] = $qt($p) . ' = ?'; $vals[] = $row[$p]; }
+    $u = $c->prepare('UPDATE ' . $qt($table) . ' SET ' . implode(', ', $set) . ' WHERE ' . implode(' AND ', $where));
+    $u->bind_param(str_repeat('s', count($vals)), ...$vals);
+    $u->execute();
+    $u->close();
+    return true;
+};
+
+foreach ($names as $i => $table) {
+    // Progress for the dashboard: "progress <done> <of> <table>" on stderr.
+    fwrite(STDERR, 'progress ' . $i . ' ' . count($names) . ' ' . $table . "\n");
     $cols = array();
     $pk = array();
-    $q = $read->prepare('SELECT COLUMN_NAME, DATA_TYPE, COLUMN_KEY FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION');
+    $q = $c->prepare('SELECT COLUMN_NAME, DATA_TYPE, COLUMN_KEY FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION');
     $q->bind_param('s', $table);
     $q->execute();
     $cr = $q->get_result();
-    while ($c = $cr->fetch_assoc()) {
-        if ($c['COLUMN_KEY'] === 'PRI') $pk[] = $c['COLUMN_NAME'];
-        if (in_array(strtolower($c['DATA_TYPE']), $textTypes, true)) $cols[] = $c['COLUMN_NAME'];
+    while ($col = $cr->fetch_assoc()) {
+        if ($col['COLUMN_KEY'] === 'PRI') $pk[] = $col['COLUMN_NAME'];
+        if (in_array(strtolower($col['DATA_TYPE']), $textTypes, true)) $cols[] = $col['COLUMN_NAME'];
     }
     $q->close();
     if (!$cols) continue;
     if (!$pk) { $skipped[] = $table; continue; }
     $tables++;
 
-    $qt = function ($x) { return '`' . str_replace('`', '``', $x) . '`'; };
-    $likes = array();
-    foreach ($cols as $c) {
-        foreach ($from as $f) {
-            $likes[] = $qt($c) . " LIKE '%" . $read->real_escape_string(addcslashes($f, '%_\\')) . "%'";
-        }
+    $select = 'SELECT ' . implode(',', array_map($qt, array_merge($pk, $cols))) . ' FROM ' . $qt($table);
+
+    if (count($pk) === 1) {
+        // Key order, $chunk rows at a time: one pass over the table in all.
+        $key = $pk[0];
+        $after = null;
+        do {
+            $sql = $select . ($after === null ? '' : ' WHERE ' . $qt($key) . ' > ?') . ' ORDER BY ' . $qt($key) . ' LIMIT ' . $chunk;
+            $st = $c->prepare($sql);
+            if ($after !== null) $st->bind_param('s', $after);
+            $st->execute();
+            $batch = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+            $st->close();
+            foreach ($batch as $row) {
+                if ($update($table, $pk, $cols, $row)) $rows++;
+                $after = $row[$key];
+            }
+            $c->commit();
+        } while (count($batch) === $chunk);
+    } else {
+        // Composite keys (rare in WordPress, and such tables are small): all rows at once.
+        $batch = $c->query($select)->fetch_all(MYSQLI_ASSOC);
+        foreach ($batch as $row) if ($update($table, $pk, $cols, $row)) $rows++;
+        $c->commit();
     }
-    $sel = 'SELECT ' . implode(',', array_map($qt, array_merge($pk, $cols))) . ' FROM ' . $qt($table) . ' WHERE ' . implode(' OR ', $likes);
-    $res = $read->query($sel, MYSQLI_USE_RESULT);
-    while ($row = $res->fetch_assoc()) {
-        $set = array();
-        $vals = array();
-        foreach ($cols as $c) {
-            if ($row[$c] === null) continue;
-            $new = lwp_value_replace($row[$c], $from, $to);
-            if ($new !== $row[$c]) { $set[] = $qt($c) . ' = ?'; $vals[] = $new; }
-        }
-        if (!$set) continue;
-        $where = array();
-        foreach ($pk as $p) { $where[] = $qt($p) . ' = ?'; $vals[] = $row[$p]; }
-        $u = $write->prepare('UPDATE ' . $qt($table) . ' SET ' . implode(', ', $set) . ' WHERE ' . implode(' AND ', $where));
-        $u->bind_param(str_repeat('s', count($vals)), ...$vals);
-        $u->execute();
-        $u->close();
-        $rows++;
-    }
-    $res->free();
 }
 
 echo json_encode(array('tables' => $tables, 'rows' => $rows, 'skipped' => $skipped)), "\n";

@@ -319,6 +319,7 @@ function notify(title, content, level, onClick, opts = {}) {
 const DONE = { start: () => 'Start stack', stop: () => 'Stop stack', 'stop-nobackup': () => 'Stop stack', reload: () => 'Reload Nginx',
   setup: () => 'Setup', 'new-site': n => `New site: ${n}`, backup: n => `Backup: ${n}`, delete: n => `Delete site: ${n}`,
   clone: n => `Clone site: ${String(n).split('|')[1] || n}`,
+  'db-clean': n => `Clean up database: ${String(n).split('|')[0]}`,
   'mail-on': () => 'Mail catcher on', 'mail-off': () => 'Mail catcher off' };
 
 // A job just finished: tell how it went, unless the window is in front.
@@ -537,7 +538,7 @@ async function checkUpdate() {
 
 // ---- tray ------------------------------------------------------------------
 const LABEL = { start: 'Starting stack', stop: 'Stopping stack', 'stop-nobackup': 'Stopping stack', reload: 'Reloading Nginx',
-  setup: 'Running setup', 'new-site': 'Creating site', backup: 'Backing up', delete: 'Deleting site', clone: 'Cloning site',
+  setup: 'Running setup', 'new-site': 'Creating site', backup: 'Backing up', delete: 'Deleting site', clone: 'Cloning site', 'db-clean': 'Cleaning up database',
   'mail-on': 'Turning mail catcher on', 'mail-off': 'Turning mail catcher off' };
 
 function statusText(st) {

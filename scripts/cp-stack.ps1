@@ -111,6 +111,8 @@ function Start-Stack {
         # MySQL cache size from the Stack page, over my.ini's (my.ini itself is left alone).
         $tuning = Get-Tuning $script:BASE
         if ($tuning.Contains('mysqlBuffer')) { $mysqlArgs += "--innodb-buffer-pool-size=$($tuning.mysqlBuffer)M" }
+        # sql_mode: WordPress-friendly unless MySQL 8 strict was picked (tuning.ps1 says why).
+        $mysqlArgs += "--sql-mode=`"$(Get-TuningSqlMode $script:BASE)`""
         Start-Process -FilePath $mysqld -ArgumentList $mysqlArgs -WorkingDirectory (Split-Path $mysqld) -WindowStyle Hidden
         $ready = $false
         for ($i = 0; $i -lt 20 -and -not $ready; $i++) {
@@ -236,7 +238,7 @@ function Set-MailCatcher([bool]$On) {
 function Set-StackTuning([string]$keys) {
     $t = Get-Tuning $script:BASE
     $labels = @{ opcache = 'OPcache'; opcacheKeep = 'Keep OPcache after restart'; opcacheMemory = 'OPcache memory'; opcacheFiles = 'OPcache max files'; workers = 'PHP workers'
-                 memoryLimit = 'PHP memory limit'; uploadMax = 'Max upload size'; maxExecution = 'Max execution time'; mysqlBuffer = 'MySQL cache' }
+                 memoryLimit = 'PHP memory limit'; uploadMax = 'Max upload size'; maxExecution = 'Max execution time'; mysqlBuffer = 'MySQL cache'; mysqlMode = 'MySQL mode' }
     $list = @($keys -split ',' | Where-Object { $labels.ContainsKey($_) })
     if (-not $list.Count) { Write-Log "Unknown setting '$keys'." 'err'; return }
     $stock = $null
@@ -259,6 +261,15 @@ function Set-StackTuning([string]$keys) {
             $mb = if ($t.Contains('mysqlBuffer')) { $t.mysqlBuffer } else { (Get-TuningStock $script:BASE).mysqlBuffer }
             $out = & $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -e "SET GLOBAL innodb_buffer_pool_size = $([long]$mb * 1MB)" 2>&1
             if ($LASTEXITCODE -eq 0) { Write-Log "  MySQL is resizing its cache to $(Format-TuningValue 'mysqlBuffer' $mb) now, no restart needed." 'ok' }
+            else { Write-Log "  MySQL did not take it: $("$out".Trim()) - it is used from the next stack start." 'err' }
+        }
+    }
+
+    if ($list -contains 'mysqlMode') {
+        if (-not (Test-Proc 'mysqld')) { Write-Log '  MySQL is stopped - it uses this when the stack starts.' 'ok' }
+        else {
+            $out = & $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -e "SET GLOBAL sql_mode = '$(Get-TuningSqlMode $script:BASE)'" 2>&1
+            if ($LASTEXITCODE -eq 0) { Write-Log '  MySQL uses it now for new connections (phpMyAdmin, imports), no restart needed.' 'ok' }
             else { Write-Log "  MySQL did not take it: $("$out".Trim()) - it is used from the next stack start." 'err' }
         }
     }

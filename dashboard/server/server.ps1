@@ -1316,7 +1316,28 @@ function Handle-Request($ctx) {
             $dst = "$($b.name)".Trim()
             if ($dst -notmatch '^[a-zA-Z0-9_-]+$') { Send-Error $ctx 400 'Use letters, numbers, - or _ in the site name.'; return }
             if (-not (Test-CloneNameFree $dst @(Get-DbList))) { Send-Error $ctx 400 "'$dst' is already taken by a folder, site or database. Choose another name."; return }
-            Send-Started $ctx 'clone' "$src|$dst|$(if ($b.nodeModules -eq $true) { '1' } else { '0' })"
+            Send-Started $ctx 'clone' "$src|$dst|$(if ($b.nodeModules -eq $true) { '1' } else { '0' })|$(if ($b.clean -eq $false) { '0' } else { '1' })"
+            return
+        }
+        # Clean up dialog: what each item would remove (counted in the background).
+        '^GET /api/sites/([^/]+)/db-clean-info$' {
+            $name = [uri]::UnescapeDataString($Matches[1])
+            if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
+            if (-not (Test-Proc 'mysqld')) { Send-Json $ctx @{ pending = $false; error = 'MySQL is not running. Start the stack first.' }; return }
+            Send-Json $ctx (Get-DbCleanInfo $name)
+            return
+        }
+        # { items: [...], keep: n, optimize: bool }: backs up, then cleans (Invoke-DbClean).
+        '^POST /api/sites/([^/]+)/db-clean$' {
+            $name = [uri]::UnescapeDataString($Matches[1])
+            if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
+            $b = Read-Body $req
+            $items = @(@($b.items) | ForEach-Object { "$_" } | Where-Object { $script:DbCleanItems -contains $_ })
+            $keep = 3; [void][int]::TryParse("$($b.keep)", [ref]$keep)
+            if ($keep -notin 0, 1, 3, 5, 10) { Send-Error $ctx 400 'Keep 0, 1, 3, 5 or 10 revisions per post.'; return }
+            if (-not $items.Count -and $b.optimize -ne $true) { Send-Error $ctx 400 'Tick at least one thing to clean up.'; return }
+            $script:DbCount.Remove($name)   # counts change after this
+            Send-Started $ctx 'db-clean' "$name|$($items -join ',')|$keep|$(if ($b.optimize -eq $true) { '1' } else { '0' })"
             return
         }
         '^POST /api/sites/([^/]+)/debug$' {

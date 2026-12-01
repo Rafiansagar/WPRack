@@ -61,7 +61,7 @@
 
   /* ================= Shell ================= */
   .app { height: 100vh; display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 34px; }
-  .sidebar { grid-row: 1; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 16px 12px 12px; gap: 12px; min-height: 0; overflow-y: auto; }
+  .sidebar { grid-row: 1; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 16px 12px 12px; gap: 12px; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; }
   .content { grid-row: 1; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
   .page { min-height: 0; overflow-y: auto; --pt: 28px; padding: var(--pt) 32px 40px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
   .page-inner { max-width: 1100px; margin: 0 auto; }
@@ -96,7 +96,7 @@
   .stackbox b { font-size: 14px; font-weight: 600; }
   .stackbox small { grid-column: 2; display: block; font-size: 12.5px; color: var(--muted); line-height: 1.35; overflow-wrap: anywhere; }
   .stackbox .row { grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 8px; }
-  .stackbox .row .btn { flex: 1; justify-content: center; }
+  .stackbox .row .btn { flex: 1; justify-content: center; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
   .cmd-trigger { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--muted); font-size: 13.5px; cursor: pointer; text-align: left; }
   .cmd-trigger:hover { border-color: var(--muted); }
@@ -543,7 +543,13 @@
   dialog select:disabled { opacity: .6; }
   dialog .note { margin: -6px 0 14px; font-size: 13px; }
   dialog label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; cursor: pointer; }
-  dialog label.check input { margin-top: 3px; accent-color: var(--action); }
+  dialog label.check input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 2px 0 0; padding: 0; border-radius: 4px; accent-color: var(--action); }
+  dialog label.check > span { flex: 1; min-width: 0; }
+  .clean-list { display: grid; gap: 2px; margin: -4px 0 14px; }
+  .clean-list label.check { margin: 0; padding: 7px 0; border-bottom: 1px solid var(--line); align-items: center; }
+  .clean-list label.check:last-child { border-bottom: 0; }
+  .clean-list .n { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
+  .clean-list select.pick { margin-left: 6px; padding: 2px 6px; height: auto; font-size: 12.5px; }
   dialog label.check .meta { display: block; margin-top: 2px; font-size: 12.5px; }
   dialog .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
   .parts { display: grid; grid-template-columns: 1fr auto auto; margin: 0 0 8px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13.5px; }
@@ -696,10 +702,24 @@
     <p>Copies the site's files and database under a new name, on its own port, with its addresses changed to the new one. The original isn't changed.</p>
     <label>New site name<input name="site" required pattern="[a-zA-Z0-9_\-]+" autocomplete="off" spellcheck="false" title="Letters, numbers, - or _"></label>
     <p class="note" id="cloneSize">Measuring the site…</p>
+    <label class="check"><input type="checkbox" name="clean" checked><span><b>Clean up the copy's database</b><span class="meta">Removes revisions beyond the latest 3 per post, auto-drafts, trash, spam, orphaned data and expired transients from the copy, then optimizes its tables. The original isn't touched.</span></span></label>
     <label class="check" id="cloneNmRow" hidden><input type="checkbox" name="nm"><span><b>Include node_modules</b><span class="meta" id="cloneNmNote"></span></span></label>
     <div class="foot">
       <button class="btn quiet" value="cancel" formnovalidate>Cancel</button>
       <button class="btn primary" value="ok" id="cloneOk">Clone site</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="cleanDlg">
+  <form method="dialog">
+    <h3>Clean up <span class="clean-site"></span>'s database</h3>
+    <p>Removes WordPress's leftovers. A backup goes to the site's sql folder first, and nothing is changed if it fails. Plugin tables, settings and users are never touched.</p>
+    <p class="note" id="cleanState">Counting…</p>
+    <div class="clean-list" id="cleanList"></div>
+    <div class="foot">
+      <button class="btn quiet" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" value="ok" id="cleanOk" disabled>Back up and clean</button>
     </div>
   </form>
 </dialog>
@@ -730,6 +750,7 @@
     setup: () => 'Setting up', reload: () => 'Reloading Nginx',
     'new-site': n => `Creating ${n}`, backup: n => `Backing up ${n}`, delete: n => `Deleting ${n}`,
     clone: n => `Cloning ${String(n).split('|')[0]} to ${String(n).split('|')[1]}`,
+    'db-clean': n => `Cleaning up ${String(n).split('|')[0]}`,
     'mail-on': () => 'Turning mail catcher on', 'mail-off': () => 'Turning mail catcher off',
   };
 
@@ -866,7 +887,7 @@
     box.dataset.kind = kind;
     let btn;
     if (!s) btn = '<button class="btn sm" disabled>Checking…</button>';
-    else if (s.busy) btn = `<button class="btn sm" disabled>${esc(title)}</button>`;
+    else if (s.busy) btn = '<button class="btn sm" disabled>Working…</button>';   // the job's name is in the title above
     else if (!s.setup) btn = '<button class="btn sm primary" data-act="setup">Set up</button>';
     else if (allUp()) btn = `<button class="btn sm" data-act="stop">${ic('stop', 12)}Stop</button>`;
     else btn = `<button class="btn sm primary" data-act="start" ${(s.foreign || []).length ? 'disabled' : ''}>${ic('play', 12)}Start</button>`;
@@ -1034,22 +1055,66 @@
     const mb = n => n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1048576))} MB`;
     const size = $('#cloneSize'), row = $('#cloneNmRow');
     size.textContent = 'Measuring the site…'; row.hidden = true;
-    let info = null;
+    let info = null, named = false;
     const show = () => {
       if (!info) return;
-      const files = info.files + (f.nm.checked ? info.nodeModules : 0), total = files + info.db;
-      size.textContent = `Copies ${mb(files)} of files and a ${mb(info.db)} database. ${mb(info.free)} free on this drive.` + (total + 524288000 > info.free ? ' That is not enough room.' : '');
+      if (info.pending) { size.textContent = 'Measuring the site… You can clone without waiting.'; return; }
+      size.textContent = `Copies ${mb(info.files)} of files${f.nm.checked ? ' plus node_modules' : ''} and a ${mb(info.db)} database. ${mb(info.free)} free on this drive.`
+        + (info.files + info.db + 524288000 > info.free ? ' That is not enough room.' : '');
     };
-    call('GET', `/api/sites/${encodeURIComponent(name)}/clone-info`).then(x => {
+    // The file size is measured in the background; ask again until it's there, while the dialog is open.
+    const poll = () => call('GET', `/api/sites/${encodeURIComponent(name)}/clone-info`).then(x => {
+      if (!d.open) return;
       info = x;
-      if (x.suggested && f.site.value === `${name}-copy`) f.site.value = x.suggested;
-      if (x.nodeModules > 0) { row.hidden = false; $('#cloneNmNote').textContent = `${mb(x.nodeModules)} in node_modules folders. Left out by default: the site runs without them. Run npm install in the copy if you build assets there.`; }
+      if (!named && x.suggested) { named = true; if (f.site.value === `${name}-copy`) f.site.value = x.suggested; }
+      if (x.nodeModulesFolders > 0) { row.hidden = false; $('#cloneNmNote').textContent = `Found in ${x.nodeModulesFolders} folder${x.nodeModulesFolders === 1 ? '' : 's'}. Left out by default: the site runs without them. Run npm install in the copy if you build assets there.`; }
       show();
-    }).catch(e => { size.textContent = e.message; });
+      if (x.pending) setTimeout(poll, 1000);
+    }).catch(e => { if (d.open) size.textContent = e.message; });
     f.nm.onchange = show;
-    d.returnValue = ''; d.showModal();
+    d.returnValue = ''; d.showModal(); poll();
     d.addEventListener('close', () => {
-      if (d.returnValue === 'ok') act('POST', `/api/sites/${encodeURIComponent(name)}/clone`, { name: f.site.value.trim(), nodeModules: f.nm.checked });
+      if (d.returnValue === 'ok') act('POST', `/api/sites/${encodeURIComponent(name)}/clone`, { name: f.site.value.trim(), nodeModules: f.nm.checked, clean: f.clean.checked });
+    }, { once: true });
+  }
+  // Clean up database: counts what each item would remove (measured in the background),
+  // then backs up and cleans as one job.
+  function askDbClean(name) {
+    const d = $('#cleanDlg'), list = $('#cleanList'), note = $('#cleanState'), ok = $('#cleanOk');
+    $$('.clean-site', d).forEach(el => { el.textContent = name; });
+    list.innerHTML = ''; note.textContent = 'Counting…'; note.hidden = false; ok.disabled = true;
+    const mb = n => n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.round(n / 1048576)} MB`;
+    let counts = null;
+    const row = (key, label, n, extra = '') => `<label class="check"><input type="checkbox" data-clean="${key}" ${n > 0 ? 'checked' : ''}><span><b>${label}</b>${extra}</span><span class="n" data-n="${key}">${n.toLocaleString()}</span></label>`;
+    const draw = () => {
+      const c = counts;
+      list.innerHTML = row('revisions', 'Revisions', c.revisions['3'], ` keeping the latest <select class="pick" id="cleanKeep">${[0, 1, 3, 5, 10].map(k => `<option value="${k}" ${k === 3 ? 'selected' : ''}>${k}</option>`).join('')}</select> per post`)
+        + row('autodrafts', 'Auto-drafts', c.autodrafts)
+        + row('trash', 'Trashed posts and comments', c.trash)
+        + row('spam', 'Spam comments', c.spam)
+        + row('orphans', 'Orphaned post, comment and term data', c.orphans)
+        + row('transients', 'Expired transients', c.transients)
+        + `<label class="check"><input type="checkbox" data-clean="optimize" ${c.reclaim >= 1048576 ? 'checked' : ''}><span><b>Optimize tables afterwards</b><span class="meta">Rebuilds tables at their real size. Safe: each is swapped in only when complete.</span></span><span class="n">${c.reclaim >= 1048576 ? `up to ${mb(c.reclaim)}` : '–'}</span></label>`;
+      const keep = $('#cleanKeep');
+      keep.onchange = () => { const n = c.revisions[keep.value] || 0; $('[data-n="revisions"]').textContent = n.toLocaleString(); };
+      const sync = () => { ok.disabled = !$$('[data-clean]', list).some(x => x.checked); };
+      for (const x of $$('[data-clean]', list)) x.onchange = sync;
+      sync();
+    };
+    const poll = () => call('GET', `/api/sites/${encodeURIComponent(name)}/db-clean-info`).then(x => {
+      if (!d.open) return;
+      if (x.pending) { setTimeout(poll, 1000); return; }
+      if (x.error) { note.textContent = x.error; return; }
+      counts = x.counts; note.hidden = true; draw();
+    }).catch(e => { if (d.open) note.textContent = e.message; });
+    d.returnValue = ''; d.showModal(); poll();
+    d.addEventListener('close', () => {
+      if (d.returnValue !== 'ok' || !counts) return;
+      const on = k => !!$(`[data-clean="${k}"]`, list)?.checked;
+      act('POST', `/api/sites/${encodeURIComponent(name)}/db-clean`, {
+        items: ['revisions', 'autodrafts', 'trash', 'spam', 'orphans', 'transients'].filter(on),
+        keep: +($('#cleanKeep')?.value ?? 3), optimize: on('optimize'),
+      });
     }, { once: true });
   }
   function askDelete(name) {
@@ -1074,6 +1139,7 @@
     if (a === 'php-log' || a === 'nginx-log') return act('POST', `${path}/open-${a}`);
     if (a === 'delete') return askDelete(s.name);
     if (a === 'clone') return askClone(s.name);
+    if (a === 'dbclean') return askDbClean(s.name);
     if (a === 'pma') return openUrl(`${localUrl(state.ports.pma)}/index.php?route=/database/structure&db=${encodeURIComponent(s.name)}`);
     if (a === 'more') return openMenu(btn, siteMenuItems(s), x => siteAction(x, s));
   }
@@ -1085,6 +1151,7 @@
       ...(state.vscode ? [['code', 'Open in VS Code', 'code', false]] : []),
       ['pma', 'Open in phpMyAdmin', 'db', !svcs().nginx || s.db !== 'yes'],
       ['clone', 'Clone site…', 'copy', b || s.db !== 'yes'],
+      ['dbclean', 'Clean up database…', 'db', b || s.db !== 'yes'],
       null,
       ['delete', 'Delete site…', 'trash', b, 'danger'],
     ];
@@ -1482,15 +1549,16 @@
   // here. Only a changed setting is saved (config\php-tuning.json); picking the
   // stack's own value again, or Reset, removes it.
   const TUNE = [
-    ['opcache', 'OPcache', 'Makes every page faster: PHP keeps its compiled code in memory instead of reading and compiling every file on each request. Code edits still show at once.'],
-    ['opcacheKeep', 'Keep cache after restart', 'Saves the compiled files on disk, in the <code>opcache-cache</code> folder, so the first page after a restart loads from there instead of compiling again. Clear cache empties it too.'],
-    ['opcacheMemory', 'OPcache memory', 'Shared by all sites. Files that don\'t fit aren\'t cached and load at normal speed.'],
-    ['opcacheFiles', 'OPcache max files', 'A WordPress site with Elementor and a few plugins is often 3,000 to 5,000 files. OPcache rounds this up to its next size, so the live count can show a bit more.'],
-    ['workers', 'PHP workers', 'Requests PHP handles at once, for every site and phpMyAdmin together. Each uses about 30 to 60 MB.'],
-    ['memoryLimit', 'PHP memory limit', 'Per request (memory_limit).'],
-    ['uploadMax', 'Max upload size', 'upload_max_filesize, post_max_size and Nginx\'s client_max_body_size together.'],
-    ['maxExecution', 'Max execution time', 'max_execution_time. Nginx stops waiting for a WordPress page after 300 seconds either way.'],
-    ['mysqlBuffer', 'MySQL cache', 'innodb_buffer_pool_size, shared by every database. Changes without restarting MySQL.'],
+    ['opcache', 'OPcache', 'Keeps compiled PHP in memory, so pages load faster. Code edits still show at once.'],
+    ['opcacheKeep', 'Keep cache after restart', 'Saves the cache to disk, so the first page after a restart is fast too.'],
+    ['opcacheMemory', 'OPcache memory', 'Shared by all sites.'],
+    ['opcacheFiles', 'OPcache max files', 'A site with Elementor uses about 3,000 to 5,000.'],
+    ['workers', 'PHP workers', 'Requests handled at once, about 30 to 60 MB each.'],
+    ['memoryLimit', 'PHP memory limit', 'Per request.'],
+    ['uploadMax', 'Max upload size', 'For PHP and Nginx together.'],
+    ['maxExecution', 'Max execution time', 'Per request.'],
+    ['mysqlBuffer', 'MySQL cache', 'Shared by all databases.'],
+    ['mysqlMode', 'MySQL mode', 'WordPress-friendly lets dumps from XAMPP and hosts import.'],
   ];
   const tuneMB = v => { const s = String(v); if (s === '-1') return Infinity; const m = /^(\d+)\s*([KMG]?)/i.exec(s); if (!m) return 0; const n = +m[1], u = m[2].toUpperCase(); return u === 'G' ? n * 1024 : u === 'K' ? n / 1024 : u === 'M' ? n : n / 1048576; };
   const tuneSize = mb => mb === Infinity ? 'No limit' : mb >= 1024 && mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb} MB`;
@@ -1500,9 +1568,10 @@
     if (k === 'opcacheFiles') return +v % 1000 === 0 ? `${+v / 1000}k` : (+v).toLocaleString();
     if (k === 'memoryLimit' || k === 'uploadMax') return tuneSize(tuneMB(v));
     if (k === 'maxExecution') return +v === 0 ? 'No limit' : `${v} s`;
+    if (k === 'mysqlMode') return v === 'strict' ? 'MySQL 8 strict' : 'WordPress-friendly';
     return String(v);
   }
-  const tuneOrder = (k, v) => k === 'memoryLimit' || k === 'uploadMax' ? tuneMB(v) : k === 'maxExecution' && +v === 0 ? Infinity : +v;
+  const tuneOrder = (k, v) => k === 'mysqlMode' ? (v === 'strict' ? 1 : 0) : k === 'memoryLimit' || k === 'uploadMax' ? tuneMB(v) : k === 'maxExecution' && +v === 0 ? Infinity : +v;
   const tuneSame = (k, a, b) => k === 'memoryLimit' || k === 'uploadMax' ? tuneMB(a) === tuneMB(b) : String(a) === String(b);
   let tuneTimer = 0, tuneLiveBusy = false;
 
@@ -1513,7 +1582,7 @@
     const t = state.tuning;
     const sum = !t ? `<span class="skel" style="width:300px"></span>`
       : [['opcache', v => `OPcache ${v ? 'on' : 'off'}`], ['workers', v => `${v} PHP workers`], ['memoryLimit', v => `${tuneLabel('memoryLimit', v)} memory limit`],
-         ['uploadMax', v => `${tuneLabel('uploadMax', v)} uploads`], ['maxExecution', v => +v === 0 ? 'no time limit' : `${v} s time limit`], ['mysqlBuffer', v => `${tuneLabel('mysqlBuffer', v)} MySQL cache`]]
+         ['uploadMax', v => `${tuneLabel('uploadMax', v)} uploads`], ['maxExecution', v => +v === 0 ? 'no time limit' : `${v} s time limit`], ['mysqlBuffer', v => `${tuneLabel('mysqlBuffer', v)} MySQL cache`], ['mysqlMode', v => v === 'strict' ? 'strict MySQL mode' : 'WordPress MySQL mode']]
         .map(([k, f]) => `<span class="${k in t.set ? 'chg' : ''}" ${k in t.set ? 'title="Changed in Settings"' : ''}>${esc(f(tuneCur(t, k)))}</span>`).join('<i>·</i>');
     return `<div class="card tune">
       <div class="tune-live" id="tuneLive">${tuneLiveHtml()}</div>
@@ -1546,10 +1615,10 @@
     return `<div class="card opt-card ${busy ? 'tune-busy' : ''}" ${busy ? 'inert' : ''}>
         <div class="opt-group"><h3>OPcache</h3>${by(opcacheOn ? ['opcache', 'opcacheKeep', 'opcacheMemory', 'opcacheFiles'] : ['opcache'])}</div>
         <div class="opt-group"><h3>PHP</h3>${by(['workers', 'memoryLimit', 'uploadMax', 'maxExecution'])}</div>
-        <div class="opt-group"><h3>MySQL</h3>${by(['mysqlBuffer'])}</div>
+        <div class="opt-group"><h3>MySQL</h3>${by(['mysqlBuffer', 'mysqlMode'])}</div>
       </div>
       <div class="tune-foot">
-        <p>${busy === 'tuning' ? '<b>Applying…</b> ' : ''}A PHP change restarts PHP for about a second; MySQL and Nginx keep running. With the stack stopped, changes apply when it starts. Only what you change is saved, in <code>config\\php-tuning.json</code>; the defaults are the stack's own <code>php.ini</code> and <code>my.ini</code>, which are never edited. Live numbers are on the <a class="link" href="#stack">Stack</a> page.</p>
+        <p>${busy === 'tuning' ? '<b>Applying…</b> ' : ''}PHP changes restart PHP for a second. Live numbers are on the <a class="link" href="#stack">Stack</a> page.</p>
         ${nChanged ? `<button class="btn sm" data-tune-reset-all ${busy ? 'disabled' : ''}>Reset all (${nChanged})</button>` : ''}
       </div>`;
   }
@@ -1628,7 +1697,7 @@
   function wireTuneSettings() {
     syncTuning();
     for (const b of $$('.switch[data-tune]')) b.onclick = () => { const on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', on); saveTune(b.dataset.tune, on, b); };
-    for (const s of $$('select[data-tune]')) s.onchange = () => { const k = s.dataset.tune; saveTune(k, k === 'memoryLimit' || k === 'uploadMax' ? s.value : +s.value, s); };
+    for (const s of $$('select[data-tune]')) s.onchange = () => { const k = s.dataset.tune; saveTune(k, k === 'memoryLimit' || k === 'uploadMax' || k === 'mysqlMode' ? s.value : +s.value, s); };
     for (const b of $$('[data-tune-reset]')) b.onclick = () => saveTune(b.dataset.tuneReset, null, b);
     const all = $('[data-tune-reset-all]');
     if (all) all.onclick = async () => {
