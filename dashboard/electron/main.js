@@ -295,10 +295,31 @@ function renameOldShortcut(from, to, tries = 3) {
   }
 }
 
+// Windows names the taskbar button and picks its icon from a Start menu
+// shortcut carrying the app's ID. Any other shortcut with this app's ID and
+// exe (an old-named one, or a stray "Electron.lnk" with no icon) can win
+// instead, so those are removed. Shortcuts for anything else are left alone.
+function removeStrayStartShortcuts(tries = 3) {
+  let busy = false;
+  try {
+    for (const name of fs.readdirSync(START_MENU)) {
+      if (!/\.lnk$/i.test(name)) continue;
+      const file = path.join(START_MENU, name);
+      if (file.toLowerCase() === SHORTCUT.toLowerCase()) continue;
+      try {
+        const l = shell.readShortcutLink(file);
+        if (l.appUserModelId === APP_ID && String(l.target).toLowerCase() === process.execPath.toLowerCase()) fs.unlinkSync(file);
+      } catch (e) { if (e && e.code) busy = true; }
+    }
+  } catch {}
+  if (busy && tries > 1) setTimeout(() => removeStrayStartShortcuts(tries - 1), 5000);
+}
+
 let toastReady = false;
 function ensureToastShortcut() {
   renameOldShortcut(OLD_STACK_LNK, STACK_LNK);
   renameOldShortcut(OLD_SHORTCUT, SHORTCUT);
+  removeStrayStartShortcuts();
   try {
     let ok = false;
     if (fs.existsSync(SHORTCUT)) {
