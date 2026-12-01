@@ -108,6 +108,7 @@ The tray icon starts and stops the stack, opens phpMyAdmin and the inbox, and sh
   - **Clean up the copy's database** (ticked by default) cleans the copy, never the original, before its addresses are changed, then optimizes its tables. See below for what it removes.
   - The database is copied as table files (MySQL's transportable tablespaces), which is fast even on a hard disk; each table of the original is paused for writes only while its file is copied.
   - If it fails, it removes the new folder, database and Nginx config.
+- **WP admin opens logged in** as the site's first administrator; **Log in as…** in a site's **⋯** menu picks another. The app writes a one-time code to `config\login-codes\` (60 seconds, single use) and opens the site's own address with it; `scripts\php\admin-login.php` logs in with WordPress's own login cookie. No plugin, and nothing in the site's files or database changes. A used, expired or made-up code is ignored. Turn it off in **Settings > Stack**.
 - **Clean up database** (in a site's **⋯** menu) removes WordPress's leftovers from that site: revisions beyond the latest 3 per post (or 0, 1, 5, 10), auto-drafts, trashed posts and comments, spam, orphaned post, comment and term data, and expired transients. It can then optimize the tables, rebuilding them at their real size (deleting rows alone doesn't shrink MySQL's files).
   - The dialog counts each item first; nothing is removed until you confirm.
   - A backup always runs first, into `sites\<site>\sql\`, and nothing is cleaned if it fails.
@@ -319,6 +320,7 @@ localhost-wp/
 │  │  ├─ localhost-wp.php     Loaded before every request; loads the catchers that are on
 │  │  ├─ error-catcher.php    Records PHP errors per site
 │  │  ├─ network-catcher.php  Records (and can block) outgoing calls
+│  │  ├─ admin-login.php      One-click WP admin login with one-time codes
 │  │  ├─ mail-catcher.php     Keeps WordPress mail in the catcher
 │  │  ├─ ini-values.php       Reads php.ini's values for the settings page
 │  │  ├─ clone-db.php         Copies a site's database table by table, as files

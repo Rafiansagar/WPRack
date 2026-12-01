@@ -52,6 +52,8 @@ back/
 /config/error-alerts-muted.json
 /config/network-catcher.txt
 /config/network-rules.json
+/config/admin-login.txt
+/config/login-codes/
 
 # The app's own preferences (Settings page); the server has defaults when it's missing
 /config/app-settings.json

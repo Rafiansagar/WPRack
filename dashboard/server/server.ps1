@@ -528,6 +528,7 @@ $script:SettingsDefaults = [ordered]@{
     notifyMail   = $true
     notifyJobs   = $true
     errorAlerts  = 'fatal'  # toast for caught PHP errors: off | fatal | warning (fatal and warnings) | all
+    adminLogin   = $true    # WP admin opens logged in (one-time codes, scripts\php\admin-login.php)
 }
 $script:SettingsChoices = @{ closeAction = @('tray', 'ask', 'stop'); stopBackup = @('backup', 'ask', 'none'); errorAlerts = @('off', 'fatal', 'warning', 'all') }
 $script:SettingsFile = Join-Path $script:BASE 'config\app-settings.json'
@@ -549,6 +550,41 @@ function Get-AppSettings {
         } catch { }
     }
     return $s
+}
+
+# admin-login.php is switched off by "off" in config\admin-login.txt, like the catchers.
+function Sync-AdminLoginFile($on) {
+    $f = Join-Path $script:BASE 'config\admin-login.txt'
+    if ($on) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    else { [IO.File]::WriteAllText($f, 'off', (New-Object Text.UTF8Encoding $false)) }
+}
+
+# One-click login: a one-time code for one site (and user), valid 60 seconds. The site's
+# admin-login.php deletes it when it reads it. Returns the address to open: the site's
+# own saved address, so the login cookie is set for the host WordPress redirects to.
+function New-AdminLoginUrl([string]$name, [string]$user) {
+    $dir = Join-Path $script:BASE 'config\login-codes'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Get-ChildItem -LiteralPath $dir -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt (Get-Date).AddMinutes(-2) } | Remove-Item -Force -ErrorAction SilentlyContinue
+    $bytes = New-Object byte[] 16
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $code = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+    $expires = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 60
+    $json = '{"site":' + (ConvertTo-Json -InputObject $name -Compress) + ',"user":' + (ConvertTo-Json -InputObject "$user" -Compress) + ',"expires":' + $expires + '}'
+    [IO.File]::WriteAllText((Join-Path $dir "$code.json"), $json, (New-Object Text.UTF8Encoding $false))
+    $siteHome = Invoke-Mysql "SELECT option_value FROM ``$(Get-SiteDbName $name)``.``$(Get-SiteTablePrefix $name)options`` WHERE option_name = 'home'"
+    if ($siteHome -notmatch '^https?://') {
+        $port = (Get-Sites | Where-Object { $_.Name -eq $name } | Select-Object -First 1).Http
+        $siteHome = "http://localhost:$port"
+    }
+    return "$($siteHome.TrimEnd('/'))/?localhost-wp-login=$code"
+}
+
+# The site's administrators, for "Log in as".
+function Get-SiteAdmins([string]$name) {
+    $db = Get-SiteDbName $name; $p = Get-SiteTablePrefix $name
+    $rows = & $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -N -e "SELECT u.user_login, u.display_name FROM ``$db``.``$($p)users`` u JOIN ``$db``.``$($p)usermeta`` m ON m.user_id = u.ID AND m.meta_key = '$($p)capabilities' WHERE m.meta_value LIKE '%`"administrator`"%' ORDER BY u.ID" 2>$null
+    foreach ($r in @($rows)) { $login, $display = "$r" -split "`t"; if ($login) { [ordered]@{ login = $login; name = "$display" } } }
 }
 
 # Merges known keys with valid values; anything else is refused.
@@ -1063,7 +1099,29 @@ function Handle-Request($ctx) {
         '^POST /api/settings$' {
             $body = Read-Body $req
             if (-not $body) { Send-Error $ctx 400 'Send the settings to change.'; return }
-            try { Send-Json $ctx (Set-AppSettings $body) } catch { Send-Error $ctx 400 $_.Exception.Message }
+            try {
+                $saved = Set-AppSettings $body
+                if ($null -ne $body.adminLogin) { Sync-AdminLoginFile $saved.adminLogin }
+                Send-Json $ctx $saved
+            } catch { Send-Error $ctx 400 $_.Exception.Message }
+            return
+        }
+        # One-click WP admin: { user } (optional login). Answers { url } to open.
+        '^POST /api/sites/([^/]+)/login$' {
+            $name = [uri]::UnescapeDataString($Matches[1])
+            if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
+            if (-not (Get-AppSettings).adminLogin) { Send-Error $ctx 400 'One-click login is off in Settings.'; return }
+            if (-not (Test-Proc 'mysqld')) { Send-Error $ctx 409 'MySQL is not running. Start the stack first.'; return }
+            $user = "$((Read-Body $req).user)".Trim()
+            if ($user -and -not (@(Get-SiteAdmins $name) | Where-Object { $_.login -eq $user })) { Send-Error $ctx 400 "'$user' isn't an administrator of $name."; return }
+            Send-Json $ctx @{ url = (New-AdminLoginUrl $name $user) }
+            return
+        }
+        '^GET /api/sites/([^/]+)/admins$' {
+            $name = [uri]::UnescapeDataString($Matches[1])
+            if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
+            if (-not (Test-Proc 'mysqld')) { Send-Json $ctx @{ admins = @() }; return }
+            Send-Json $ctx @{ admins = @(Get-SiteAdmins $name) }
             return
         }
         '^GET /api/errors$' {

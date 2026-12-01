@@ -546,6 +546,10 @@
   dialog label.check input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 2px 0 0; padding: 0; border-radius: 4px; accent-color: var(--action); }
   dialog label.check > span { flex: 1; min-width: 0; }
   .clean-list { display: grid; gap: 2px; margin: -4px 0 14px; }
+  .login-list { display: grid; gap: 6px; margin: 0 0 14px; max-height: 50vh; overflow-y: auto; }
+  .login-pick { display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); cursor: pointer; font: inherit; }
+  .login-pick:hover, .login-pick:focus-visible { border-color: var(--action); }
+  .login-pick small { color: var(--muted); font-size: 12.5px; }
   .clean-list label.check { margin: 0; padding: 7px 0; border-bottom: 1px solid var(--line); align-items: center; }
   .clean-list label.check:last-child { border-bottom: 0; }
   .clean-list .n { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
@@ -721,6 +725,14 @@
       <button class="btn quiet" value="cancel" formnovalidate>Cancel</button>
       <button class="btn primary" value="ok" id="cleanOk" disabled>Back up and clean</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="loginDlg">
+  <form method="dialog">
+    <h3>Log in to <span class="login-site"></span> as</h3>
+    <div class="login-list" id="loginList"></div>
+    <div class="foot"><button class="btn quiet" value="cancel" formnovalidate>Cancel</button></div>
   </form>
 </dialog>
 
@@ -1117,6 +1129,35 @@
       });
     }, { once: true });
   }
+  // One-click WP admin: the server writes a one-time code (60 s, single use) and answers
+  // the site's own address with it; the site's admin-login.php logs in and opens wp-admin.
+  async function openAdmin(s, user = '') {
+    const cfg = state.settings || st()?.settings;
+    if (cfg?.adminLogin === false) return openUrl(siteUrl(s.port, '/wp-admin'));
+    try {
+      const r = await call('POST', `/api/sites/${encodeURIComponent(s.name)}/login`, { user });
+      return openUrl(r.url);
+    } catch (e) {
+      if (e.status === 403) return location.reload();
+      localLog(`${e.message} Opening the login page instead.`);
+      return openUrl(siteUrl(s.port, '/wp-admin'));
+    }
+  }
+  // Log in as: the site's administrators, one button each.
+  function askLoginAs(s) {
+    const d = $('#loginDlg'), list = $('#loginList');
+    $$('.login-site', d).forEach(el => { el.textContent = s.name; });
+    list.innerHTML = '<p class="note">Reading the administrators…</p>';
+    d.returnValue = ''; d.showModal();
+    call('GET', `/api/sites/${encodeURIComponent(s.name)}/admins`).then(r => {
+      if (!d.open) return;
+      const admins = r.admins || [];
+      list.innerHTML = admins.length
+        ? admins.map(a => `<button type="button" class="login-pick" data-user="${esc(a.login)}"><b>${esc(a.name || a.login)}</b><small>${esc(a.login)}</small></button>`).join('')
+        : '<p class="note">No administrators found in this site.</p>';
+      for (const b of $$('[data-user]', list)) b.onclick = () => { d.close(); openAdmin(s, b.dataset.user); };
+    }).catch(e => { if (d.open) list.innerHTML = `<p class="note">${esc(e.message)}</p>`; });
+  }
   function askDelete(name) {
     const d = $('#delDlg'), f = d.querySelector('form');
     f.reset();
@@ -1131,7 +1172,8 @@
   function siteAction(a, s, btn) {
     const path = `/api/sites/${encodeURIComponent(s.name)}`;
     if (a === 'site') return openUrl(siteUrl(s.port));
-    if (a === 'admin') return openUrl(siteUrl(s.port, '/wp-admin'));
+    if (a === 'admin') return openAdmin(s);
+    if (a === 'loginas') return askLoginAs(s);
     if (a === 'dir') return act('POST', `${path}/open-dir`);
     if (a === 'code') return act('POST', `${path}/open-code`);
     if (a === 'backup') return act('POST', `${path}/backup`);
@@ -1150,6 +1192,7 @@
       ['dir', 'Open folder', 'folder', false],
       ...(state.vscode ? [['code', 'Open in VS Code', 'code', false]] : []),
       ['pma', 'Open in phpMyAdmin', 'db', !svcs().nginx || s.db !== 'yes'],
+      ...((state.settings || st()?.settings)?.adminLogin !== false ? [['loginas', 'Log in as…', 'wp', !svcs().nginx || s.db !== 'yes']] : []),
       ['clone', 'Clone site…', 'copy', b || s.db !== 'yes'],
       ['dbclean', 'Clean up database…', 'db', b || s.db !== 'yes'],
       null,
@@ -1506,6 +1549,7 @@
         </div>`,
         stack: () => `<div class="card opt-card">
           ${group('Stopping', row('s-stopBackup', 'When I stop the stack', "Backups go to each site's sql folder", seg('stopBackup', [['backup', 'Back up databases'], ['ask', 'Ask each time'], ['none', "Don't back up"]])))}
+          ${group('WP admin', row('s-adminLogin', 'Open WP admin logged in', "WP admin logs you in as the site's first administrator. Log in as… in a site's menu picks another.", sw('adminLogin', cfg.adminLogin !== false)))}
           ${group('Links', row('s-host', 'Open site links using', 'The network address works from your phone or another device on the same network', `<select class="pick" id="hostSel" aria-labelledby="s-host">${state.hosts.map(h => `<option value="${esc(h)}" ${h === host() ? 'selected' : ''}>${h === 'localhost' ? 'This PC (localhost)' : `Network address (${esc(h)})`}</option>`).join('')}</select>`))}
         </div>`,
         php: () => tuneSettingsHtml(),
