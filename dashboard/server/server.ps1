@@ -159,7 +159,38 @@ function Get-VsCodeExe {
     if ($env:ProgramFiles) { $c += "$env:ProgramFiles\Microsoft VS Code\Code.exe" }
     $c | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
 }
-$script:VsCode = Get-VsCodeExe
+# Editors here: Windows has VS Code; Linux may have VS Code, VSCodium and Vim
+# (platform.ps1, Find-Editors). Settings > Editor picks one; Auto takes them in that order.
+$script:Editors = if ($OnLinuxHost) { Find-Editors } else {
+    $e = [ordered]@{}; $vs = Get-VsCodeExe
+    if ($vs) { $e.code = @{ label = 'VS Code'; cmd = @($vs) } }
+    $e
+}
+function Get-Editor {
+    $pick = "$((Get-AppSettings).editor)"
+    if ($pick -ne 'auto' -and $script:Editors.Contains($pick)) { return $script:Editors[$pick] }
+    foreach ($k in 'code', 'codium', 'vim') { if ($script:Editors.Contains($k)) { return $script:Editors[$k] } }
+}
+function Get-EditorList { @(foreach ($k in $script:Editors.Keys) { [ordered]@{ id = $k; label = $script:Editors[$k].label } }) }
+
+# Opens a file (at a line) or a folder in the editor. Returns its name, or $null when there is none.
+function Open-InEditor([string]$path, [int]$line = 0) {
+    $ed = Get-Editor
+    if (-not $ed) { return $null }
+    $argv = @($ed.cmd)
+    if ($ed.vim) { if ($line) { $argv += "+$line" }; $argv += $path }
+    elseif ($line) { $argv += @('-g', "$($path):$line") }
+    else { $argv += $path }
+    if ($OnLinuxHost) { Start-Detached $argv }
+    else { Start-Process -FilePath $argv[0] -ArgumentList @($argv | Select-Object -Skip 1 | ForEach-Object { "`"$_`"" }) }
+    return $ed.label
+}
+
+# Opens a folder in the file manager, and says so in the log.
+function Open-Folder([string]$dir, [string]$rel) {
+    if (Open-Path $dir) { Write-Log "Opened folder $rel" }
+    else { Write-Log "No file manager opener here (xdg-open). The folder is $dir" 'warn' }
+}
 
 $ip = Get-LocalIp
 if ($ip -and $ip -ne '127.0.0.1') { $hosts += $ip }
@@ -550,8 +581,9 @@ $script:SettingsDefaults = [ordered]@{
     notifyJobs   = $true
     errorAlerts  = 'fatal'  # toast for caught PHP errors: off | fatal | warning (fatal and warnings) | all
     adminLogin   = $true    # WP admin opens logged in (one-time codes, scripts\php\admin-login.php)
+    editor       = 'auto'   # auto | code | codium | vim (Linux; Windows has VS Code only)
 }
-$script:SettingsChoices = @{ closeAction = @('tray', 'ask', 'stop'); stopBackup = @('backup', 'ask', 'none'); errorAlerts = @('off', 'fatal', 'warning', 'all') }
+$script:SettingsChoices = @{ editor = @('auto', 'code', 'codium', 'vim'); closeAction = @('tray', 'ask', 'stop'); stopBackup = @('backup', 'ask', 'none'); errorAlerts = @('off', 'fatal', 'warning', 'all') }
 $script:SettingsFile = Join-Path $script:BASE 'config\app-settings.json'
 
 function Get-AppSettings {
@@ -1045,7 +1077,7 @@ function Handle-Request($ctx) {
 
     if ($path -eq '/' -and $method -eq 'GET') {
         # Base, hosts and ports go into the page itself so the first paint is complete.
-        $boot = (ConvertTo-Json -InputObject @{ base = $script:BASE; hosts = $hosts; ports = Get-Ports; vscode = [bool]$script:VsCode } -Compress).Replace('</', '<\/')
+        $boot = (ConvertTo-Json -InputObject @{ base = $script:BASE; hosts = $hosts; ports = Get-Ports; editor = "$((Get-Editor).label)"; editors = @(Get-EditorList) } -Compress).Replace('</', '<\/')
         $html = [System.IO.File]::ReadAllText($indexPath).Replace('__CP_TOKEN__', $token).Replace('__CP_BOOT__', $boot)
         Send-Bytes $ctx ([System.Text.Encoding]::UTF8.GetBytes($html)) 'text/html; charset=utf-8'
         return
@@ -1088,7 +1120,7 @@ function Handle-Request($ctx) {
             $key = "$((Read-Body $req).key)"
             if (-not $script:Folders.Contains($key)) { Send-Error $ctx 404 'Unknown folder.'; return }
             $dir = Join-Path $script:BASE $script:Folders[$key][0]
-            if (Test-Path $dir) { Open-Path $dir; Write-Log "Opened folder $($script:Folders[$key][0])" }
+            if (Test-Path $dir) { Open-Folder $dir $script:Folders[$key][0] }
             else { Write-Log "Folder not created yet: $dir" 'warn' }
             Send-Json $ctx @{ ok = $true }
             return
@@ -1121,7 +1153,8 @@ function Handle-Request($ctx) {
                 progress = if ($shared.Busy -eq 'new-site') { Get-NewSiteProgress $script:opArg } else { $shared.Progress }
                 seq      = $shared.Seq
                 settings = Get-AppSettings
-                docker   = $(if ($OnLinuxHost) { Get-DockerStatus } else { $null })
+                editor   = "$((Get-Editor).label)"
+                docker  = $(if ($OnLinuxHost) { Get-DockerStatus } else { $null })
             }
             return
         }
@@ -1213,11 +1246,13 @@ function Handle-Request($ctx) {
             if (-not $g) { Send-Error $ctx 404 'That error is no longer in the list.'; return }
             $file = $g.file
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Write-Log "File not found: $file" 'warn'; Send-Error $ctx 404 "The file isn't there any more."; return }
-            if ($script:VsCode) {
-                Start-Process -FilePath $script:VsCode -ArgumentList '-g', "`"$($file):$($g.line)`""
-                Write-Log "Opened $($g.rel) at line $($g.line) in VS Code"
+            if ($ed = Open-InEditor $file ([int]$g.line)) {
+                Write-Log "Opened $($g.rel) at line $($g.line) in $ed"
+            } elseif ($OnLinuxHost) {
+                if (Open-Path (Split-Path -Parent $file)) { Write-Log "No editor found - opened the folder of $($g.rel) (line $($g.line))." 'warn' }
+                else { Write-Log "No editor or file manager opener found. The file is $file (line $($g.line))." 'warn' }
             } else {
-                if ($OnLinuxHost) { Open-Path (Split-Path -Parent $file) } else { Start-Process explorer.exe "/select,`"$file`"" }
+                Start-Process explorer.exe "/select,`"$file`""
                 Write-Log "VS Code not found - showed $($g.rel) in its folder (line $($g.line))." 'warn'
             }
             Send-Json $ctx @{ ok = $true }
@@ -1489,11 +1524,13 @@ function Handle-Request($ctx) {
             }
             $rel = $target.Substring($script:BASE.Length).TrimStart('\', '/')
             if (-not (Test-Path -LiteralPath $target)) { Write-Log "Not found: $rel" 'warn' }
-            elseif ($what -eq 'sql') { Open-Path $target; Write-Log "Opened folder $rel" }
+            elseif ($what -eq 'sql') { Open-Folder $target $rel }
             else {
-                # Logs open in VS Code when it is here, else Notepad (a .log may have no default app).
-                if ($script:VsCode) { Start-Process -FilePath $script:VsCode -ArgumentList "`"$target`"" } elseif ($OnLinuxHost) { Open-Path $target } else { Start-Process notepad.exe "`"$target`"" }
-                Write-Log "Opened $rel"
+                # Logs open in the editor when there is one, else Notepad (a .log may have no default app).
+                if ($ed = Open-InEditor $target) { Write-Log "Opened $rel in $ed" }
+                elseif (-not $OnLinuxHost) { Start-Process notepad.exe "`"$target`""; Write-Log "Opened $rel" }
+                elseif (Open-Path $target) { Write-Log "Opened $rel" }
+                else { Write-Log "No editor or file opener found. The file is $target" 'warn' }
             }
             Send-Json $ctx @{ ok = $true }
             return
@@ -1516,13 +1553,13 @@ function Handle-Request($ctx) {
                 # The WordPress root (public\) when there is one, else the site folder.
                 $dir = if (Test-Path (Join-Path $siteDir 'public')) { Join-Path $siteDir 'public' } else { $siteDir }
                 $rel = $dir.Substring($script:BASE.Length).TrimStart('\', '/')
-                if (-not $script:VsCode)      { Write-Log 'VS Code not found on this PC.' 'err' }
-                elseif (-not (Test-Path $dir)) { Write-Log "Directory not found: $dir" 'err' }
-                else { Start-Process -FilePath $script:VsCode -ArgumentList "`"$dir`""; Write-Log "Opened $rel in VS Code" }
+                if (-not (Test-Path $dir)) { Write-Log "Directory not found: $dir" 'err' }
+                elseif ($ed = Open-InEditor $dir) { Write-Log "Opened $rel in $ed" }
+                else { Write-Log $(if ($OnLinuxHost) { 'No editor found (VS Code, VSCodium or Vim).' } else { 'VS Code not found on this PC.' }) 'err' }
                 Send-Json $ctx @{ ok = $true }
                 return
             }
-            if (Test-Path $siteDir) { Open-Path $siteDir; Write-Log "Opened folder sites\$name" }
+            if (Test-Path $siteDir) { Open-Folder $siteDir "sites\$name" }
             else { Write-Log "Directory not found: $siteDir" 'err' }
             Send-Json $ctx @{ ok = $true }
             return

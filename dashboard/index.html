@@ -794,7 +794,7 @@
 
   const state = {
     status: null, sites: null, seq: 0, online: true, logReady: false, logAlert: false,
-    ports: { mysql: 3307, php: 9000, pma: 8080, home: 80 }, hosts: ['localhost'], vscode: false,
+    ports: { mysql: 3307, php: 9000, pma: 8080, home: 80 }, hosts: ['localhost'], editor: '', editors: [],
     info: null, mail: null, mailSig: '', siteSig: '', settings: null, search: '',
   };
   let timer = null;
@@ -1232,7 +1232,7 @@
     return [
       ['backup', 'Back up database', 'backup', b || s.db !== 'yes'],
       ['dir', 'Open folder', 'folder', false],
-      ...(state.vscode ? [['code', 'Open in VS Code', 'code', false]] : []),
+      ...(state.editor ? [['code', `Open in ${state.editor}`, 'code', false]] : []),
       ['pma', 'Open in phpMyAdmin', 'db', !svcs().nginx || s.db !== 'yes'],
       ...((state.settings || st()?.settings)?.adminLogin !== false ? [['loginas', 'Log in as…', 'wp', !svcs().nginx || s.db !== 'yes']] : []),
       ['clone', 'Clone site…', 'copy', b || s.db !== 'yes'],
@@ -1436,7 +1436,7 @@
         body = `<div class="ov">
           <div class="col">
             <div class="card"><h3>Details</h3>
-              ${kvRow('Folder', `sites\\${name}`, { actions: `<button class="copy" data-a="dir" title="Open folder" aria-label="Open folder">${ic('folder', 15)}</button>${state.vscode ? `<button class="copy" data-a="code" title="Open in VS Code" aria-label="Open in VS Code">${ic('code', 15)}</button>` : ''}` })}
+              ${kvRow('Folder', `sites\\${name}`, { actions: `<button class="copy" data-a="dir" title="Open folder" aria-label="Open folder">${ic('folder', 15)}</button>${state.editor ? `<button class="copy" data-a="code" title="Open in ${esc(state.editor)}" aria-label="Open in ${esc(state.editor)}">${ic('code', 15)}</button>` : ''}` })}
               ${kvRow('Database', `${name}`, { note: dbText, actions: `<button class="copy" data-a="pma" title="Open in phpMyAdmin" aria-label="Open database in phpMyAdmin" ${svcs().nginx && s.db === 'yes' ? '' : 'disabled'}>${ic('db', 15)}</button>` })}
               ${info?.prefix != null ? kvRow('Table prefix', info.prefix) : ''}
               ${kvRow('wp-config', s.config ? 'Present' : 'Missing', { plain: true })}
@@ -1588,6 +1588,9 @@
             IS_APP ? '' : `<p>These need the WPRack app (${APP_EXE}), which runs in the tray.</p>`)}
           ${group('Window', row('s-closeAction', 'When I close the window while the stack runs', IS_APP ? 'With the stack stopped, closing the window quits the app' : 'Needs the WPRack app', seg('closeAction', [['tray', 'Keep running in the tray'], ['ask', 'Ask'], ['stop', 'Stop the stack and quit']])))}
           ${group('Appearance', row('s-theme', 'Theme', '', `<div class="seg" role="group" aria-labelledby="s-theme" id="themeSeg">${[['auto', ON_LINUX ? 'Match system' : 'Match Windows'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button aria-pressed="${theme === v}" data-theme="${v}">${l}</button>`).join('')}</div>`))}
+          ${ON_LINUX ? group('Editor', row('s-editor', 'Open files and site folders in',
+            state.editors.length ? 'Auto takes VS Code, then VSCodium, then Vim. Vim opens in a terminal: $TERMINAL, or the first one found.' : 'No editor found: VS Code, VSCodium or Vim (with a terminal). Install one and open WPRack again.',
+            seg('editor', [['auto', 'Auto'], ...state.editors.map(e => [e.id, esc(e.label)])]))) : ''}
         </div>`,
         stack: () => `<div class="card opt-card">
           ${group('Stopping', row('s-stopBackup', 'When I stop the stack', "Backups go to each site's sql folder", seg('stopBackup', [['backup', 'Back up databases'], ['ask', 'Ask each time'], ['none', "Don't back up"]])))}
@@ -1896,7 +1899,7 @@
           <dt>First</dt><dd>${esc(fmtWhen(new Date(g.first * 1000)))}</dd><dt>Last</dt><dd>${esc(fmtWhen(when))}</dd>
           ${g.url ? `<dt>Request</dt><dd>${esc(g.method)} ${url ? `<button class="link" data-err-url="${esc(url)}">${esc(g.url)}</button>` : esc(g.url)}</dd>` : ''}
           <dt>File</dt><dd><code>${esc(g.file)}</code> line ${g.line}</dd></dl>
-        <div class="btns"><button class="btn sm" data-err-open="${g.id}">${ic('code', 14)}${state.vscode ? 'Open in VS Code' : 'Show the file'}</button><button class="btn sm quiet" data-err-copy="${g.id}">${ic('copy', 14)}Copy</button></div>
+        <div class="btns"><button class="btn sm" data-err-open="${g.id}">${ic('code', 14)}${state.editor ? `Open in ${esc(state.editor)}` : 'Show the file'}</button><button class="btn sm quiet" data-err-copy="${g.id}">${ic('copy', 14)}Copy</button></div>
       </div>` : ''}</div>`;
   }
   function wireErrors(site) {
@@ -2223,6 +2226,7 @@
       state.online = true;
       state.status = s;
       if (!state.settings) state.settings = s.settings;
+      if (typeof s.editor === 'string') state.editor = s.editor;
       renderShell();
       await pullLog();
       const sig = JSON.stringify([s.missing, s.services]);
@@ -2349,7 +2353,8 @@
     if (TOKEN.startsWith('__') || !boot) { state.online = false; renderStrip(); return; }
     $('#base').textContent = boot.base; $('#base').title = boot.base;
     Object.assign(state.ports, boot.ports);
-    state.vscode = !!boot.vscode;
+    state.editor = boot.editor || '';
+    state.editors = boot.editors || [];
     state.hosts = boot.hosts?.length ? boot.hosts : ['localhost'];
     try { if (!location.hash) { const r = localStorage.getItem('cp-route'); if (r && /^#(sites|mail|stack|settings|site\/)/.test(r)) history.replaceState(null, '', r); } } catch { }
     try { if (localStorage.getItem('cp-drawer') === '1') $('#drawer').hidden = false; } catch { }

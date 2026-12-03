@@ -57,10 +57,66 @@ function Get-HostIp {
     return '127.0.0.1'
 }
 
-# Opens a folder, a file or a link the desktop's own way.
+# Opens a folder, a file or a link the desktop's own way. $false when this
+# Linux has no opener (xdg-open or gio).
 function Open-Path([string]$target) {
-    if ($script:OnLinux) { Start-Process -FilePath 'xdg-open' -ArgumentList "`"$target`"" -RedirectStandardOutput '/dev/null' -RedirectStandardError '/dev/null' }
-    else { Start-Process explorer.exe $target }
+    if (-not $script:OnLinux) { Start-Process explorer.exe $target; return $true }
+    if (Get-Command xdg-open -CommandType Application -ErrorAction SilentlyContinue) { Start-Detached @('xdg-open', $target); return $true }
+    if (Get-Command gio -CommandType Application -ErrorAction SilentlyContinue) { Start-Detached @('gio', 'open', $target); return $true }
+    return $false
+}
+
+# Linux: runs a program on its own, in its own session with its output thrown
+# away, so it outlives WPRack and nothing waits on it. Each argument goes as it
+# is (Start-Process would join them and split them again on spaces).
+function Start-Detached([string[]]$argv) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo 'sh'
+    $run = 'exec </dev/null >/dev/null 2>&1; command -v setsid >/dev/null && exec setsid "$@"; exec "$@"'
+    foreach ($a in @('-c', $run, 'sh') + $argv) { $psi.ArgumentList.Add($a) }
+    $psi.UseShellExecute = $false
+    [void][System.Diagnostics.Process]::Start($psi)
+}
+
+# ---- editors (Linux) -------------------------------------------------------------
+# A terminal to run Vim in, as the command line that runs what follows it.
+function Find-Terminal {
+    $flags = [ordered]@{
+        'x-terminal-emulator' = @('-e'); ptyxis = @('--'); kgx = @('--'); 'gnome-terminal' = @('--'); konsole = @('-e')
+        'xfce4-terminal' = @('-x'); kitty = @(); alacritty = @('-e'); wezterm = @('start', '--'); foot = @(); xterm = @('-e')
+    }
+    $names = @(); if ($env:TERMINAL) { $names += $env:TERMINAL }
+    foreach ($n in $names + @($flags.Keys)) {
+        $c = Get-Command $n -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $c) { continue }
+        $leaf = Split-Path -Leaf $n
+        return @($c.Source) + $(if ($flags.Contains($leaf)) { $flags[$leaf] } else { @('-e') })
+    }
+}
+
+# The editors on this PC: @{ code|codium|vim = @{ label; cmd = the command
+# line before the file; vim = line as +N } }. Found once, at start.
+function Find-Editors {
+    $e = [ordered]@{}
+    $app = { param($n) (Get-Command $n -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+    $hasFlatpak = [bool](Get-Command flatpak -CommandType Application -ErrorAction SilentlyContinue)
+    $flat = { param($id) if (-not $hasFlatpak) { return $false }; & flatpak info $id *> $null; $LASTEXITCODE -eq 0 }
+    if ($p = & $app 'code') { $e.code = @{ label = 'VS Code'; cmd = @($p) } }
+    elseif (& $flat 'com.visualstudio.code') { $e.code = @{ label = 'VS Code'; cmd = @('flatpak', 'run', 'com.visualstudio.code') } }
+    if ($p = & $app 'codium') { $e.codium = @{ label = 'VSCodium'; cmd = @($p) } }
+    elseif ($p = & $app 'code-oss') { $e.codium = @{ label = 'Code - OSS'; cmd = @($p) } }
+    elseif (& $flat 'com.vscodium.codium') { $e.codium = @{ label = 'VSCodium'; cmd = @('flatpak', 'run', 'com.vscodium.codium') } }
+    # Vim: $VISUAL or $EDITOR when it is a Vim, else gvim (its own window), else nvim or vim in a terminal.
+    $mine = foreach ($v in $env:VISUAL, $env:EDITOR) { if ($v) { $t = @("$v".Trim() -split '\s+'); if ((Split-Path -Leaf $t[0]) -match '^(n?vim?|gvim)$' -and (& $app $t[0])) { , $t; break } } }
+    $term = Find-Terminal
+    if ($mine -and ((Split-Path -Leaf $mine[0]) -eq 'gvim' -or $term)) {
+        $gui = (Split-Path -Leaf $mine[0]) -eq 'gvim'
+        $e.vim = @{ label = $(if ($mine[0] -match 'nvim$') { 'Neovim' } else { 'Vim' }); cmd = $(if ($gui) { @($mine) } else { @($term) + @($mine) }); vim = $true }
+    } elseif ($p = & $app 'gvim') { $e.vim = @{ label = 'Vim'; cmd = @($p); vim = $true } }
+    elseif ($term) {
+        if ($p = & $app 'nvim') { $e.vim = @{ label = 'Neovim'; cmd = @($term) + @($p); vim = $true } }
+        elseif ($p = & $app 'vim') { $e.vim = @{ label = 'Vim'; cmd = @($term) + @($p); vim = $true } }
+    }
+    return $e
 }
 
 # ---- Docker (Linux) ------------------------------------------------------------
