@@ -3,10 +3,11 @@ param([string]$Base = "")
 $Base = if ([string]::IsNullOrWhiteSpace($Base)) { Split-Path -Parent $PSScriptRoot } else { $Base }
 $Base = $Base.TrimEnd('\').TrimEnd('/')
 
-$mysqldump  = "$Base\mysql\bin\mysqldump.exe"
-$mysqladmin = "$Base\mysql\bin\mysqladmin.exe"
-$sitesDir   = "$Base\sites"
-$logFile    = "$Base\logs\backup.log"
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'platform.ps1')
+$mysqldump  = Join-Path $Base (Exe 'mysql\bin\mysqldump.exe')
+$mysqladmin = Join-Path $Base (Exe 'mysql\bin\mysqladmin.exe')
+$sitesDir   = Join-Path $Base 'sites'
+$logFile    = Join-Path $Base 'logs\backup.log'
 $timestamp  = Get-Date -Format "yyyy-MM-dd-HH-mm"
 
 function Log($msg) {
@@ -16,7 +17,7 @@ function Log($msg) {
 }
 
 if (!(Test-Path $mysqldump)) {
-    Log "[!] mysqldump.exe not found. Skipping backup."
+    Log "[!] mysqldump not found. Skipping backup."
     exit 1
 }
 
@@ -47,8 +48,8 @@ foreach ($site in $sites) {
         continue
     }
 
-    $siteBackupDir = "$sitesDir\$siteName\sql"
-    $backupFile    = "$siteBackupDir\backup-$timestamp.sql"
+    $siteBackupDir = Join-Path $sitesDir "$siteName\sql"
+    $backupFile    = Join-Path $siteBackupDir "backup-$timestamp.sql"
 
     New-Item -ItemType Directory -Force -Path $siteBackupDir | Out-Null
 

@@ -7,7 +7,7 @@
 # ---- REAL: per-site DB backup (mysqldump; does not modify data) ------------
 function Invoke-Backup([string]$name) {
     if (-not (Test-Proc 'mysqld')) { Write-Log "Backup '$name' FAILED - MySQL is not running." 'err'; return }
-    if (-not (Test-Path $script:MysqldumpExe)) { Write-Log "Backup '$name' FAILED - mysqldump.exe not found." 'err'; return }
+    if (-not (Test-Path $script:MysqldumpExe)) { Write-Log "Backup '$name' FAILED - mysqldump not found." 'err'; return }
     $dbs = Get-DbList
     if ($dbs -eq $null -or ($dbs -notcontains $name)) { Write-Log "Backup '$name' FAILED - no database found." 'err'; return }
 
@@ -117,7 +117,7 @@ function Get-WordPressZip {
         Write-Log $(if ($try -eq 1) { '  Downloading WordPress (this can take a minute)...' } else { "  Downloading WordPress, try $try of 3..." }) ; Flush-UI
         Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
         $job = Start-Job -ScriptBlock { param($u,$o) $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -Uri $u -OutFile $o -UseBasicParsing -TimeoutSec 300 } -ArgumentList 'https://wordpress.org/latest.zip', $part
-        while ($job.State -eq 'Running') { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+        while ($job.State -eq 'Running') { Flush-UI; Start-Sleep -Milliseconds 100 }
         $err = if ($job.State -eq 'Failed') { "$($job.ChildJobs[0].JobStateInfo.Reason.Message)".Trim() } else { '' }
         Remove-Job $job -Force
         if (-not $err) {
@@ -169,7 +169,7 @@ function Invoke-NewSite([string]$name) {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
         # .NET's extractor: many times faster than Expand-Archive on WordPress's ~3,000 files.
         $job = Start-Job -ScriptBlock { param($z,$d) Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($z, $d) } -ArgumentList $zip, $tmp
-        while ($job.State -eq 'Running') { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+        while ($job.State -eq 'Running') { Flush-UI; Start-Sleep -Milliseconds 100 }
         if ($job.State -eq 'Failed') { $why = "$($job.ChildJobs[0].JobStateInfo.Reason.Message)".Trim(); Remove-Job $job -Force; throw "WordPress extract failed. $why" }
         Remove-Job $job -Force
 
@@ -232,8 +232,33 @@ function Invoke-Mysql([string]$sql) {
     return "$out".Trim()
 }
 
+# Linux has no robocopy: the same totals from walking the folders. $skip holds
+# full paths, or bare folder names (node_modules) left out wherever they are.
+# Kept as text so the background measure (another runspace) can run it too.
+$script:TreeTotalsText = @'
+param([string]$src, [string[]]$skip)
+$t = @{ bytes = 0L; files = 0L }
+$full = @($skip | Where-Object { $_ -match '[\\/]' } | ForEach-Object { $_.Replace('\', '/').TrimEnd('/') })
+$names = @($skip | Where-Object { $_ -notmatch '[\\/]' })
+$stack = New-Object Collections.Generic.Stack[string]
+$stack.Push($src)
+while ($stack.Count) {
+    $d = $stack.Pop()
+    try { $info = New-Object IO.DirectoryInfo $d; $items = $info.GetFileSystemInfos() } catch { continue }
+    foreach ($i in $items) {
+        if ($i -is [IO.DirectoryInfo]) {
+            if ($i.LinkTarget) { continue }
+            if ($names -contains $i.Name -or $full -contains $i.FullName.TrimEnd('/')) { continue }
+            $stack.Push($i.FullName)
+        } elseif (-not $i.LinkTarget) { $t.files++; $t.bytes += $i.Length }
+    }
+}
+return $t
+'@
+
 # Bytes robocopy would copy (a dry run, /L), with extra /XD folders left out.
 function Get-RoboTotals([string]$src, [string[]]$skip) {
+    if ($script:OnLinux) { return & ([scriptblock]::Create($script:TreeTotalsText)) $src $skip }
     $a = @($src, (Join-Path $env:TEMP 'localhost-wp-size-probe'), '/L', '/E', '/BYTES', '/NFL', '/NDL', '/NJH', '/R:0', '/W:0', '/XJ')
     if ($skip) { $a += '/XD'; $a += $skip }
     $t = @{ bytes = 0L; files = 0L }
@@ -269,14 +294,17 @@ function Get-FreeCloneName([string]$name) {
 $script:CloneMeasure = @{}
 
 $script:CloneMeasureScript = {
-    param([string]$pub, [string[]]$skip, [string]$probe, [string]$mysql, [string]$db)
+    param([string]$pub, [string[]]$skip, [string]$probe, [string]$mysql, [string]$db, [string]$treeTotals)
     # Database size (information_schema can take seconds while MySQL refreshes its statistics).
     $dbBytes = 0L
     $v = "$(& $mysql --protocol=TCP --host=127.0.0.1 --port=3307 -u root -N -e "SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$db'" 2>$null)".Trim()
     [void][long]::TryParse($v, [ref]$dbBytes)
-    $a = @($pub, $probe, '/L', '/E', '/BYTES', '/NFL', '/NDL', '/NJH', '/R:0', '/W:0', '/XJ', '/XD') + $skip + 'node_modules'
     $bytes = 0L
-    foreach ($l in (& robocopy @a 2>$null)) { if ("$l" -match '^\s*Bytes\s*:\s*(\d+)') { $bytes = [long]$Matches[1] } }
+    if ($treeTotals) { $bytes = [long](& ([scriptblock]::Create($treeTotals)) $pub (@($skip) + 'node_modules')).bytes }
+    else {
+        $a = @($pub, $probe, '/L', '/E', '/BYTES', '/NFL', '/NDL', '/NJH', '/R:0', '/W:0', '/XJ', '/XD') + $skip + 'node_modules'
+        foreach ($l in (& robocopy @a 2>$null)) { if ("$l" -match '^\s*Bytes\s*:\s*(\d+)') { $bytes = [long]$Matches[1] } }
+    }
     # node_modules folders: found by walking folders only, never going inside one (or .git).
     $count = 0
     $stack = New-Object Collections.Generic.Stack[string]
@@ -301,7 +329,7 @@ function Start-CloneMeasure([string]$name) {
     $pub  = Join-Path $script:SitesDir "$name\public"
     $skip = @($script:CloneSkipDirs | ForEach-Object { Join-Path $pub $_ })
     $ps = [powershell]::Create()
-    [void]$ps.AddScript($script:CloneMeasureScript).AddArgument($pub).AddArgument($skip).AddArgument((Join-Path $env:TEMP 'localhost-wp-size-probe')).AddArgument($script:MysqlExe).AddArgument((Get-SiteDbName $name))
+    [void]$ps.AddScript($script:CloneMeasureScript).AddArgument($pub).AddArgument($skip).AddArgument((Join-Path $env:TEMP 'localhost-wp-size-probe')).AddArgument($script:MysqlExe).AddArgument((Get-SiteDbName $name)).AddArgument($(if ($script:OnLinux) { $script:TreeTotalsText } else { '' }))
     $script:CloneMeasure[$name] = @{ ps = $ps; handle = $ps.BeginInvoke(); result = $null; at = Get-Date }
 }
 
@@ -333,7 +361,8 @@ function Set-JobProgress([string]$text, [int]$pct = -1) {
 # Runs a program hidden, pumping the UI while it works; $tick runs about once a
 # second (to report progress). Returns its exit code.
 function Wait-Program([string]$file, [string]$arguments, [scriptblock]$tick, [string]$stdoutFile, [string]$stderrFile) {
-    $a = @{ FilePath = $file; ArgumentList = $arguments; WindowStyle = 'Hidden'; PassThru = $true }
+    $a = @{ FilePath = $file; ArgumentList = $arguments; PassThru = $true }
+    if (-not $script:OnLinux) { $a.WindowStyle = 'Hidden' }
     if ($stdoutFile) { $a.RedirectStandardOutput = $stdoutFile }
     if ($stderrFile) { $a.RedirectStandardError = $stderrFile }
     $proc = Start-Process @a
@@ -342,7 +371,7 @@ function Wait-Program([string]$file, [string]$arguments, [scriptblock]$tick, [st
     $null = $proc.Handle
     $last = [DateTime]::MinValue
     while (-not $proc.HasExited) {
-        [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 200
+        Flush-UI; Start-Sleep -Milliseconds 200
         if ($tick -and ((Get-Date) - $last).TotalMilliseconds -ge 1000) { $last = Get-Date; try { & $tick } catch { } }
     }
     $proc.WaitForExit()
@@ -400,7 +429,7 @@ function Invoke-CloneSite([string]$arg) {
         & $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -e ('CREATE DATABASE `' + $dst + '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;') 2>$null
         if ($LASTEXITCODE -ne 0) { throw 'could not create the database.' }
         $made.db = $true
-        $php = Join-Path $script:BASE 'php\php.exe'
+        $php = Join-Path $script:BASE (Exe 'php\php.exe')
         $ini = Join-Path $script:BASE 'php\php.ini'
         $dbOut = Join-Path $env:TEMP "localhost-wp-clone-$dst.db.out"
         $dbErr = Join-Path $env:TEMP "localhost-wp-clone-$dst.db.err"
@@ -442,14 +471,29 @@ function Invoke-CloneSite([string]$arg) {
         $made.dir = $true
         $roboLog = Join-Path $env:TEMP "localhost-wp-clone-$dst.log"
         Remove-Item -LiteralPath $roboLog -Force -ErrorAction SilentlyContinue
-        $roboArgs = @("`"$srcPub`"", "`"$dstPub`"", '/E', '/XJ', '/R:1', '/W:1', '/MT:16', '/NDL', '/NJH', '/NJS', '/NP', "`"/LOG:$roboLog`"")
-        if ($skip) { $roboArgs += '/XD'; $roboArgs += @($skip | ForEach-Object { "`"$_`"" }) }
-        $code = Wait-Program 'robocopy.exe' ($roboArgs -join ' ') {
+        $tick = {
             $n = [math]::Min($totalFiles, ([regex]::Matches((Read-SharedText $roboLog), "`n")).Count)
             Set-JobProgress ('Copying files: {0:N0} of {1:N0}' -f $n, $totalFiles) ([int](100 * $n / $totalFiles))
         }
-        Remove-Item -LiteralPath $roboLog -Force -ErrorAction SilentlyContinue
-        if ($code -ge 8) { throw "copying the files failed (robocopy exit $code)." }
+        if ($script:OnLinux) {
+            # tar to tar keeps permissions and links; its list of written files feeds the progress.
+            $q = { param($s) "'" + "$s".Replace("'", "'\''") + "'" }
+            $ex = foreach ($x in $skip) { if ($x -match '[\\/]') { "--exclude=$(& $q ('./' + $x.Substring($srcPub.Length).Replace('\', '/').TrimStart('/')))" } else { "--exclude=$(& $q $x)" } }
+            New-Item -ItemType Directory -Force -Path $dstPub | Out-Null
+            $sh = Join-Path $env:TEMP "localhost-wp-clone-$dst.sh"
+            $err = "$roboLog.err"
+            [IO.File]::WriteAllText($sh, "cd $(& $q $srcPub) && tar -cf - $($ex -join ' ') . | (cd $(& $q $dstPub) && tar -xvf - > $(& $q $roboLog)) 2> $(& $q $err)`n", (New-Object Text.UTF8Encoding $false))
+            $code = Wait-Program 'sh' "`"$sh`"" $tick
+            $why = (Read-SharedText $err).Trim()
+            Remove-Item -LiteralPath $sh, $roboLog, $err -Force -ErrorAction SilentlyContinue
+            if ($code -ne 0) { throw "copying the files failed (tar exit $code). $why".Trim() }
+        } else {
+            $roboArgs = @("`"$srcPub`"", "`"$dstPub`"", '/E', '/XJ', '/R:1', '/W:1', '/MT:16', '/NDL', '/NJH', '/NJS', '/NP', "`"/LOG:$roboLog`"")
+            if ($skip) { $roboArgs += '/XD'; $roboArgs += @($skip | ForEach-Object { "`"$_`"" }) }
+            $code = Wait-Program 'robocopy.exe' ($roboArgs -join ' ') $tick
+            Remove-Item -LiteralPath $roboLog -Force -ErrorAction SilentlyContinue
+            if ($code -ge 8) { throw "copying the files failed (robocopy exit $code)." }
+        }
         Write-Log '  Files copied.' ; Flush-UI
 
         # 3) wp-config.php: the new database
@@ -491,7 +535,7 @@ function Invoke-CloneSite([string]$arg) {
         $json = '[' + (($pairs | ForEach-Object { '[' + (ConvertTo-Json -InputObject "$($_[0])" -Compress) + ',' + (ConvertTo-Json -InputObject "$($_[1])" -Compress) + ']' }) -join ',') + ']'
         $pairsFile = Join-Path $dstDir '_clone-pairs.json'
         [IO.File]::WriteAllText($pairsFile, $json, (New-Object Text.UTF8Encoding $false))
-        $php = Join-Path $script:BASE 'php\php.exe'
+        $php = Join-Path $script:BASE (Exe 'php\php.exe')
         $ini = Join-Path $script:BASE 'php\php.ini'
         # The script reports "progress <done> <of> <table>" on stderr as it goes.
         $phpOut = Join-Path $env:TEMP "localhost-wp-clone-$dst.out"
@@ -560,7 +604,7 @@ function Invoke-DbCleanPhp([string]$db, [string]$prefix, [string[]]$items, [int]
     $json = '{"items":[' + (($items | ForEach-Object { '"' + $_ + '"' }) -join ',') + '],"keep":' + $keep + ',"optimize":' + $(if ($optimize) { 'true' } else { 'false' }) + '}'
     [IO.File]::WriteAllText($optF, $json, (New-Object Text.UTF8Encoding $false))
     $label = @{ revisions = 'revisions'; autodrafts = 'auto-drafts'; trash = 'trash'; spam = 'spam'; orphans = 'orphaned data'; transients = 'expired transients'; optimize = 'optimizing tables' }
-    $php = Join-Path $script:BASE 'php\php.exe'
+    $php = Join-Path $script:BASE (Exe 'php\php.exe')
     $ini = Join-Path $script:BASE 'php\php.ini'
     $code = Wait-Program $php "-c `"$ini`" -f `"$(Join-Path $script:ScriptsDir 'php\db-clean.php')`" 3307 `"$db`" $prefix clean `"$optF`"" {
         $pm = [regex]::Matches((Read-SharedText $errF), '(?m)^progress (\d+) (\d+) (\S+)')
@@ -595,7 +639,7 @@ function Get-DbCleanInfo([string]$name) {
             $out = & $php -c $ini -f $script 3307 $db $prefix count 2>&1
             foreach ($l in @($out)) { if ("$l" -match '^\{') { return "$l" } }
             return ('ERR ' + (($out | ForEach-Object { "$_" }) -join ' '))
-        }).AddArgument((Join-Path $script:BASE 'php\php.exe')).AddArgument((Join-Path $script:BASE 'php\php.ini')).AddArgument((Join-Path $script:ScriptsDir 'php\db-clean.php')).AddArgument((Get-SiteDbName $name)).AddArgument((Get-SiteTablePrefix $name))
+        }).AddArgument((Join-Path $script:BASE (Exe 'php\php.exe'))).AddArgument((Join-Path $script:BASE 'php\php.ini')).AddArgument((Join-Path $script:ScriptsDir 'php\db-clean.php')).AddArgument((Get-SiteDbName $name)).AddArgument((Get-SiteTablePrefix $name))
         $m = @{ ps = $ps; handle = $ps.BeginInvoke(); result = $null; at = Get-Date }
         $script:DbCount[$name] = $m
     }

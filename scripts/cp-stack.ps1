@@ -30,9 +30,9 @@ function Invoke-NginxReload {
         return $false
     }
     $nginxDir = Join-Path $script:BASE 'nginx'
-    $exe      = Join-Path $nginxDir 'nginx.exe'
+    $exe      = Join-Path $nginxDir (Exe 'nginx.exe')
     if (-not (Test-Path $exe)) {
-        Write-Log "Reload Nginx FAILED - nginx.exe not found: $exe" 'err'
+        Write-Log "Reload Nginx FAILED - Nginx not found: $exe" 'err'
         return $false
     }
     try {
@@ -63,14 +63,24 @@ function Invoke-NginxReload {
 # ---- REAL: Start the whole stack -------------------------------------------
 #  (re-creates start.bat; delegates PHP runtime to your scripts/*.ps1)
 function Start-Stack {
-    $mysqld     = Join-Path $script:BASE 'mysql\bin\mysqld.exe'
-    $mysqladmin = Join-Path $script:BASE 'mysql\bin\mysqladmin.exe'
+    $mysqld     = Join-Path $script:BASE (Exe 'mysql\bin\mysqld.exe')
+    $mysqladmin = Join-Path $script:BASE (Exe 'mysql\bin\mysqladmin.exe')
     $myIni      = Join-Path $script:BASE 'mysql\my.ini'
-    $phpCgi     = Join-Path $script:BASE 'php\php-cgi.exe'
+    $phpCgi     = Join-Path $script:BASE (Exe 'php\php-cgi.exe')
     $nginxDir   = Join-Path $script:BASE 'nginx'
-    $nginxExe   = Join-Path $nginxDir 'nginx.exe'
+    $nginxExe   = Join-Path $nginxDir (Exe 'nginx.exe')
 
     Write-Log 'Starting stack...' ; Flush-UI
+
+    # Linux runs every part in Docker (platform.ps1), so Docker has to be there and running.
+    if ($script:OnLinux) {
+        $problem = @(Get-DockerProblem)
+        if ($problem.Count) {
+            foreach ($l in $problem) { Write-Log "  $l" 'err' }
+            Write-Log 'Start cancelled - WPRack needs Docker on Linux.' 'err'
+            return
+        }
+    }
 
     # Another stack folder holds the same ports; starting now would half-fail.
     $foreign = @(Get-ForeignStacks)
@@ -113,14 +123,25 @@ function Start-Stack {
         if ($tuning.Contains('mysqlBuffer')) { $mysqlArgs += "--innodb-buffer-pool-size=$($tuning.mysqlBuffer)M" }
         # sql_mode: WordPress-friendly unless MySQL 8 strict was picked (tuning.ps1 says why).
         $mysqlArgs += "--sql-mode=`"$(Get-TuningSqlMode $script:BASE)`""
-        Start-Process -FilePath $mysqld -ArgumentList $mysqlArgs -WorkingDirectory (Split-Path $mysqld) -WindowStyle Hidden
+        if ($script:OnLinux) {
+            # Same settings, as plain arguments (no shell in between), and the log in my.ini's file.
+            $dockerArgs = @("--defaults-file=$myIni")
+            if ($tuning.Contains('mysqlBuffer')) { $dockerArgs += "--innodb-buffer-pool-size=$($tuning.mysqlBuffer)M" }
+            $dockerArgs += "--sql-mode=$(Get-TuningSqlMode $script:BASE)"
+            [void](Start-DockerService 'mysqld' $dockerArgs)
+        } else {
+            Start-Process -FilePath $mysqld -ArgumentList $mysqlArgs -WorkingDirectory (Split-Path $mysqld) -WindowStyle Hidden
+        }
         $ready = $false
         for ($i = 0; $i -lt 20 -and -not $ready; $i++) {
             & $mysqladmin --protocol=TCP --host=127.0.0.1 --port=3307 -u root ping --silent 2>$null | Out-Null
             if ($LASTEXITCODE -eq 0) { $ready = $true } else { Start-Sleep -Seconds 1; Flush-UI }
         }
         if ($ready) { Write-Log '  MySQL ready on 127.0.0.1:3307.' 'ok' }
-        else        { Write-Log '  MySQL did not become ready on 127.0.0.1:3307.' 'err' }
+        else        {
+            Write-Log '  MySQL did not become ready on 127.0.0.1:3307.' 'err'
+            if ($script:OnLinux) { $tail = Get-DockerLogTail 'mysqld'; if ($tail) { Write-Log "  MySQL said: $tail" 'err' } }
+        }
     }
 
     # Mail catcher: php.ini pointed at it (before PHP starts) and Mailpit fetched if missing.
@@ -144,7 +165,12 @@ function Start-Stack {
         if ($nginxConfChanged) { Invoke-NginxReload | Out-Null }
     } else {
         Write-Log '  Starting Nginx...' ; Flush-UI
-        try {
+        if ($script:OnLinux) {
+            $b = $script:BASE.TrimEnd('/')
+            [void](Start-DockerService 'nginx' @('-p', "$b/nginx/", '-c', 'conf/nginx.conf', '-e', 'logs/error.log', '-g', 'daemon off;'))
+            Start-Sleep -Milliseconds 800
+            if (-not (Test-Proc 'nginx')) { $tail = Get-DockerLogTail 'nginx'; if ($tail) { Write-Log "  Nginx said: $tail" 'err' } }
+        } else { try {
             $psi = New-Object System.Diagnostics.ProcessStartInfo
             $psi.FileName         = $nginxExe
             $psi.WorkingDirectory = $nginxDir
@@ -152,7 +178,7 @@ function Start-Stack {
             $psi.EnvironmentVariables.Remove('NGINX') | Out-Null
             [System.Diagnostics.Process]::Start($psi) | Out-Null
             Start-Sleep -Milliseconds 800 ; Flush-UI
-        } catch { Write-Log "  Nginx start failed: $($_.Exception.Message)" 'err' }
+        } catch { Write-Log "  Nginx start failed: $($_.Exception.Message)" 'err' } }
     }
 
     # Mail catcher (optional: without it, mail is just not caught)
@@ -177,12 +203,13 @@ function Get-MailCatcherOn {
 }
 
 function Start-MailCatcher {
-    $mailpit = Join-Path $script:BASE 'mailpit\mailpit.exe'
+    $mailpit = Join-Path $script:BASE (Exe 'mailpit\mailpit.exe')
     if (Test-Proc 'mailpit') { Write-Log '  Mail catcher already running.'; return }
     if (-not (Test-Path $mailpit)) { return }
     Write-Log '  Starting mail catcher...' ; Flush-UI
     $db = Join-Path $script:BASE 'mailpit\mailpit.db'
-    Start-Process -FilePath $mailpit -ArgumentList '--listen', '127.0.0.1:8025', '--smtp', '127.0.0.1:1025', '--database', "`"$db`"" -WorkingDirectory (Split-Path $mailpit) -WindowStyle Hidden
+    if ($script:OnLinux) { [void](Start-DockerService 'mailpit' @('--listen', '127.0.0.1:8025', '--smtp', '127.0.0.1:1025', '--database', $db)) }
+    else { Start-Process -FilePath $mailpit -ArgumentList '--listen', '127.0.0.1:8025', '--smtp', '127.0.0.1:1025', '--database', "`"$db`"" -WorkingDirectory (Split-Path $mailpit) -WindowStyle Hidden }
     $up = $false
     for ($i = 0; $i -lt 20 -and -not $up; $i++) { if (Test-Port 1025) { $up = $true } else { Start-Sleep -Milliseconds 250 } }
     if ($up) { Write-Log '  Mail catcher ready - inbox at http://localhost:8025' 'ok' }
@@ -206,7 +233,7 @@ function Set-MailCatcher([bool]$On) {
     Invoke-Helper 'ensure-mail.ps1' @{ Base = $script:BASE } | Out-Null
     $iniChanged = (Test-Path $ini) -and (Get-FileHash -LiteralPath $ini).Hash -ne $iniBefore
 
-    if ($On -and -not (Test-Path (Join-Path $script:BASE 'mailpit\mailpit.exe'))) {
+    if ($On -and -not (Test-Path (Join-Path $script:BASE (Exe 'mailpit\mailpit.exe')))) {
         Write-Log 'Mail catcher could not be downloaded - see above. Start stack tries again.' 'err'
     }
 
@@ -214,13 +241,13 @@ function Set-MailCatcher([bool]$On) {
     if ($iniChanged -and (Test-Proc 'php-cgi')) {
         Write-Log '  Restarting PHP so it reads the new mail settings...' ; Flush-UI
         Stop-StackProc 'php-cgi'
-        Invoke-Helper 'start-php.ps1' @{ PhpCgi = (Join-Path $script:BASE 'php\php-cgi.exe') } | Out-Null
+        Invoke-Helper 'start-php.ps1' @{ PhpCgi = (Join-Path $script:BASE (Exe 'php\php-cgi.exe')) } | Out-Null
         Start-Sleep -Milliseconds 800
         if (-not (Test-Proc 'php-cgi')) { Write-Log '  PHP did not come back up - use Start stack.' 'err' }
     }
 
     if ($On) {
-        if (-not (Test-Path (Join-Path $script:BASE 'mailpit\mailpit.exe'))) { return }   # reported above
+        if (-not (Test-Path (Join-Path $script:BASE (Exe 'mailpit\mailpit.exe')))) { return }   # reported above
         # Started now only if the stack is up; otherwise Start stack does it.
         if ((Test-Proc 'php-cgi') -or (Test-Proc 'nginx')) { Start-MailCatcher }
         Write-Log 'Mail catcher on - mail from your sites lands in the inbox, nothing goes out.' 'ok'
@@ -278,7 +305,7 @@ function Set-StackTuning([string]$keys) {
     if (-not (Test-Proc 'php-cgi')) { Write-Log '  PHP is stopped - it uses this when the stack starts.' 'ok'; return }
     Write-Log '  Restarting PHP so it reads the new setting...' ; Flush-UI
     Stop-StackProc 'php-cgi'
-    Invoke-Helper 'start-php.ps1' @{ PhpCgi = (Join-Path $script:BASE 'php\php-cgi.exe') } | Out-Null
+    Invoke-Helper 'start-php.ps1' @{ PhpCgi = (Join-Path $script:BASE (Exe 'php\php-cgi.exe')) } | Out-Null
     Start-Sleep -Milliseconds 800
     if (Test-Proc 'php-cgi') { Write-Log '  PHP restarted with the new setting.' 'ok' }
     else { Write-Log '  PHP did not come back up - use Start stack.' 'err' }
@@ -290,7 +317,8 @@ function Set-StackTuning([string]$keys) {
 # behind half-created. Whatever remains after a few seconds is killed.
 function Stop-Nginx {
     $nginxDir = Join-Path $script:BASE 'nginx'
-    $exe      = Join-Path $nginxDir 'nginx.exe'
+    $exe      = Join-Path $nginxDir (Exe 'nginx.exe')
+    if ($script:OnLinux) { Stop-StackProc 'nginx'; return }   # the container stops Nginx gracefully (SIGQUIT)
     if (Test-Path $exe) {
         try {
             $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -311,7 +339,7 @@ function Stop-Nginx {
 # ---- REAL: Stop the whole stack (backs up DBs first) -----------------------
 #  (re-creates stop.bat; delegates the backup to your scripts/backup-databases.ps1)
 function Stop-Stack([switch]$NoBackup) {
-    $mysqladmin = Join-Path $script:BASE 'mysql\bin\mysqladmin.exe'
+    $mysqladmin = Join-Path $script:BASE (Exe 'mysql\bin\mysqladmin.exe')
     Write-Log 'Stopping stack...' 'warn' ; Flush-UI
 
     if (Test-Proc 'nginx')   { Stop-Nginx;               Write-Log '  Nginx stopped.' }   else { Write-Log '  Nginx not running.' }
@@ -335,7 +363,7 @@ function Stop-Stack([switch]$NoBackup) {
             else { Stop-StackProc 'mysqld'; Write-Log '  MySQL did not stop gracefully - force-stopped.' 'warn' }
         } else {
             Stop-StackProc 'mysqld'
-            Write-Log '  mysqladmin.exe missing - MySQL force-stopped.' 'warn'
+            Write-Log '  mysqladmin missing - MySQL force-stopped.' 'warn'
         }
     } else {
         Write-Log '  MySQL not running.'

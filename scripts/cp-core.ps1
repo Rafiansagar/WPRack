@@ -4,6 +4,10 @@
 #  in the GUI ($BASE, paths, $logBox).
 # ============================================================================
 
+# Windows or Linux (Docker): Exe, Get-HostIp, the Docker helpers.
+. (Join-Path $PSScriptRoot 'platform.ps1')
+Set-StackTemp $script:BASE
+
 # ---- colored Activity log --------------------------------------------------
 function Write-Log([string]$msg, [string]$level = 'info') {
     $ts = (Get-Date).ToString('HH:mm:ss')
@@ -73,20 +77,26 @@ function Test-InBase([string]$exe) {
     $exe -and $exe.StartsWith($script:BASE.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)
 }
 
+# On Linux each part is a Docker container of this stack (platform.ps1); the
+# names stay the Windows ones (mysqld, php-cgi, nginx, mailpit).
+
 # All of this stack's processes by that name, including never-started ones.
 function Get-StackProc([string]$name) {
+    if ($script:OnLinux) { if (Test-DockerService $script:DockerService[$name]) { return @([pscustomobject]@{ Id = 0; Name = $name }) } else { return @() } }
     @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { Test-InBase (Get-ProcExe $_) })
 }
 
 # Running = started properly (readable path). A never-started leftover does
 # not count, so Start does not skip a service that is not really there.
 function Test-Proc([string]$name) {
+    if ($script:OnLinux) { return Test-DockerService $script:DockerService[$name] }
     return (@(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { Test-InBase $_.Path })).Count -gt 0
 }
 
 # Kills this stack's processes by that name. Repeats briefly, because a master
 # (nginx) can spawn a new worker between two kills.
 function Stop-StackProc([string]$name) {
+    if ($script:OnLinux) { Stop-DockerService $name; return }
     for ($i = 0; $i -lt 5; $i++) {
         $left = @(Get-StackProc $name)
         if (-not $left.Count) { return }
@@ -99,6 +109,15 @@ function Stop-StackProc([string]$name) {
 # (80, 3307, 8080, 9000, 9001+), so this stack cannot start while they run.
 # Returns one entry per foreign folder: @{ root = 'E:\localhost-wp'; parts = @('MySQL','Nginx') }
 function Get-ForeignStacks {
+    if ($script:OnLinux) {
+        $names = @{ mysql = 'MySQL'; php = 'PHP'; nginx = 'Nginx'; mailpit = 'Mail catcher' }
+        $m = Get-DockerRunning
+        foreach ($k in $m.Keys) {
+            if ($k -eq $script:BASE.TrimEnd('/')) { continue }
+            [ordered]@{ root = $k; parts = @($m[$k] | ForEach-Object { $names[$_] } | Where-Object { $_ }) }
+        }
+        return
+    }
     $root  = $script:BASE.TrimEnd('\') + '\'
     $names = [ordered]@{ mysqld = 'MySQL'; 'php-cgi' = 'PHP'; nginx = 'Nginx'; mailpit = 'Mail catcher' }
     $found = [ordered]@{}
@@ -128,11 +147,7 @@ function Get-ForeignStacks {
     foreach ($k in $found.Keys) { [ordered]@{ root = $k; parts = @($found[$k]) } }
 }
 
-function Get-LocalIp {
-    $ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -ne $null -and $_.NetAdapter.Status -eq 'Up' } | Select-Object -First 1).IPv4Address.IPAddress
-    if (-not $ip) { $ip = '127.0.0.1' }
-    return $ip
-}
+function Get-LocalIp { Get-HostIp }
 
 # Quick TCP probe (read-only): is something listening on 127.0.0.1:<port>?
 function Test-Port([int]$port) {
@@ -150,6 +165,7 @@ function Test-Port([int]$port) {
 # zip does not ship. Returns the missing DLL names; empty = runtime present.
 $script:VcRedistUrl = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
 function Get-MissingVcRuntime {
+    if ($script:OnLinux) { return @() }   # a Windows component; Linux runs MySQL in Docker
     # A 32-bit host sees SysWOW64 as System32; Sysnative reaches the real one.
     $sys = Join-Path $env:SystemRoot 'Sysnative'
     if (-not (Test-Path $sys)) { $sys = Join-Path $env:SystemRoot 'System32' }

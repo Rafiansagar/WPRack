@@ -186,7 +186,7 @@ function ConvertTo-TuningMB([string]$v) {
 # shown for every setting nobody changed.
 function Get-TuningStock([string]$Base) {
     $stock = [ordered]@{ workers = $script:TuningDefaultWorkers }
-    $php = Join-Path $Base 'php\php.exe'
+    $php = Join-Path $Base $(if (Get-Variable -Name IsLinux -ValueOnly -ErrorAction SilentlyContinue) { 'php\php' } else { 'php\php.exe' })
     $ini = Join-Path $Base 'php\php.ini'
     $probe = Join-Path $Base 'scripts\php\ini-values.php'
     if ((Test-Path $php) -and (Test-Path $ini) -and (Test-Path $probe)) {

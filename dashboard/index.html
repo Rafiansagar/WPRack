@@ -16,7 +16,7 @@
   // Apply the saved theme before first paint so the page doesn't flash.
   try { const t = localStorage.getItem('cp-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch { }
   // In the app the Windows title bar is hidden: the page draws a 32 px band at the top instead.
-  if (/WPRackApp\/|Electron\//.test(navigator.userAgent)) document.documentElement.classList.add('in-app');
+  if (/WPRackApp\/|Electron\//.test(navigator.userAgent) && !/Linux/.test(navigator.userAgent)) document.documentElement.classList.add('in-app');
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -768,6 +768,8 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const IS_APP = /WPRackApp\/|Electron\//.test(navigator.userAgent);   // the WPRack app (tray, startup), not a browser tab
+  const ON_LINUX = /Linux/.test(navigator.userAgent);   // the stack runs here, in Docker (the dashboard is localhost only)
+  const APP_EXE = ON_LINUX ? 'electron/wprack' : 'electron\\localhost-wp.exe';
   const MAIL_URL = 'http://localhost:8025';
   const SVC = { mysql: 'MySQL', php: 'PHP', nginx: 'Nginx' };
   const TASK_LABEL = {
@@ -1539,7 +1541,7 @@
           <h3 class="section-title">Addresses</h3>
           <div class="two">
             <div class="card"><h3>Sites</h3>${kvRow('Home page', home, { copy: home, link: svcs().nginx ? 'home' : null })}${kvRow('Each site', `http://${host()}:PORT`)}${kvRow('Ports', 'From 9001 up, one per site.', { plain: true })}</div>
-            <div class="card"><h3>Static sites</h3>${kvRow('Put files in', 'sites\\your-folder', { copy: `${info?.base || ''}\\sites\\your-folder` })}${kvRow('Open at', `${home}/sites/your-folder/`, { copy: `${home}/sites/your-folder/` })}${kvRow('Works for', `Plain HTML, CSS, JS and assets, served by the home page on port ${p.home}.`, { plain: true })}</div>
+            <div class="card"><h3>Static sites</h3>${kvRow('Put files in', 'sites\\your-folder', { copy: ON_LINUX ? `${info?.base || ''}/sites/your-folder` : `${info?.base || ''}\\sites\\your-folder` })}${kvRow('Open at', `${home}/sites/your-folder/`, { copy: `${home}/sites/your-folder/` })}${kvRow('Works for', `Plain HTML, CSS, JS and assets, served by the home page on port ${p.home}.`, { plain: true })}</div>
           </div>
           <h3 class="section-title">Folders</h3>
           <div class="card" style="overflow:hidden"><table class="folders"><tbody>${(info?.folders || []).map(f => `<tr><td>${esc(f.path)}\\</td><td>${esc(f.purpose)}</td><td>${f.exists ? `<button class="copy" data-folder="${esc(f.key)}" title="Open folder" aria-label="Open ${esc(f.path)} folder">${ic('folder', 15)}</button>` : '<span style="color:var(--muted);font-size:12.5px">Not created yet</span>'}</td></tr>`).join('') || '<tr><td colspan="3"><span class="skel" style="width:60%"></span></td></tr>'}</tbody></table></div>`,
@@ -1569,13 +1571,13 @@
       const group = (title, body, intro = '') => `<div class="opt-group"><h3>${title}</h3>${intro}${body}</div>`;
       const pages = {
         general: () => `<div class="card opt-card">
-          ${group('Startup', `${row('s-startup', 'Open WPRack when I sign in to Windows', 'It waits in the tray', sw('startup', cfg.startup, appOnly))}
+          ${group('Startup', `${row('s-startup', ON_LINUX ? 'Open WPRack when I sign in' : 'Open WPRack when I sign in to Windows', 'It waits in the tray', sw('startup', cfg.startup, appOnly))}
             <div class="indent" id="startupMore" ${cfg.startup && IS_APP ? '' : 'inert'}>
               ${row('s-startupStack', 'Start the stack too', 'MySQL, PHP, Nginx and the mail catcher if it is on', sw('startupStack', cfg.startupStack))}
               ${row('s-startupShow', 'Show the window', 'Off keeps it in the tray until you click the icon', sw('startupShow', cfg.startupShow))}</div>`,
-            IS_APP ? '' : '<p>These need the WPRack app (electron\\localhost-wp.exe), which runs in the tray.</p>')}
+            IS_APP ? '' : `<p>These need the WPRack app (${APP_EXE}), which runs in the tray.</p>`)}
           ${group('Window', row('s-closeAction', 'When I close the window while the stack runs', IS_APP ? 'With the stack stopped, closing the window quits the app' : 'Needs the WPRack app', seg('closeAction', [['tray', 'Keep running in the tray'], ['ask', 'Ask'], ['stop', 'Stop the stack and quit']])))}
-          ${group('Appearance', row('s-theme', 'Theme', '', `<div class="seg" role="group" aria-labelledby="s-theme" id="themeSeg">${[['auto', 'Match Windows'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button aria-pressed="${theme === v}" data-theme="${v}">${l}</button>`).join('')}</div>`))}
+          ${group('Appearance', row('s-theme', 'Theme', '', `<div class="seg" role="group" aria-labelledby="s-theme" id="themeSeg">${[['auto', ON_LINUX ? 'Match system' : 'Match Windows'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button aria-pressed="${theme === v}" data-theme="${v}">${l}</button>`).join('')}</div>`))}
         </div>`,
         stack: () => `<div class="card opt-card">
           ${group('Stopping', row('s-stopBackup', 'When I stop the stack', "Backups go to each site's sql folder", seg('stopBackup', [['backup', 'Back up databases'], ['ask', 'Ask each time'], ['none', "Don't back up"]])))}
@@ -1584,10 +1586,10 @@
         </div>`,
         php: () => tuneSettingsHtml(),
         notifications: () => `<div class="card opt-card">
-          ${group('Windows notifications', `${row('s-errorAlerts', 'PHP errors, as soon as one is caught', 'Fatal stays on screen until you close it, with a sound. Warnings show briefly. Notices and deprecations are silent. The same error alerts again after 10 minutes at most.', seg('errorAlerts', [['off', 'Off'], ['fatal', 'Fatal only'], ['warning', 'Fatal and warnings'], ['all', 'Everything']]))}
+          ${group(ON_LINUX ? 'Notifications' : 'Windows notifications',`${row('s-errorAlerts', 'PHP errors, as soon as one is caught', 'Fatal stays on screen until you close it, with a sound. Warnings show briefly. Notices and deprecations are silent. The same error alerts again after 10 minutes at most.', seg('errorAlerts', [['off', 'Off'], ['fatal', 'Fatal only'], ['warning', 'Fatal and warnings'], ['all', 'Everything']]))}
             ${row('s-notifyMail', 'New mail in the mail catcher', '', sw('notifyMail', cfg.notifyMail, appOnly))}
             ${row('s-notifyJobs', 'A job finished (start, stop, new site, backup)', '', sw('notifyJobs', cfg.notifyJobs, appOnly))}`,
-            IS_APP ? '<p>From the WPRack app, also while its window is closed.</p>' : '<p>These need the WPRack app (electron\\localhost-wp.exe).</p>')}
+            IS_APP ? '<p>From the WPRack app, also while its window is closed.</p>' : `<p>These need the WPRack app (${APP_EXE}).</p>`)}
         </div>`,
       };
       return {
@@ -1786,7 +1788,7 @@
     const s = st();
     return {
       html: `<div class="card" style="margin-top:8px"><div class="empty" style="padding:72px 24px"><span class="ico">${ic('dl', 20)}</span><h3>Set up the stack</h3>
-        <p>WPRack downloads MySQL, PHP, Nginx, phpMyAdmin and the mail catcher into this folder. Nothing is installed in Windows.</p>
+        <p>${ON_LINUX ? 'WPRack gets MySQL, PHP, Nginx and the mail catcher as official Docker images, and phpMyAdmin into this folder. Docker runs them; nothing else is installed.' : 'WPRack downloads MySQL, PHP, Nginx, phpMyAdmin and the mail catcher into this folder. Nothing is installed in Windows.'}</p>
         <button class="btn primary" data-act="setup" ${s?.busy ? 'disabled' : ''}>${s?.busy === 'setup' ? 'Setting up…' : 'Set up'}</button></div></div>`,
       after() { for (const b of $$('[data-act]', $('#pageInner'))) b.onclick = () => doAction(b.dataset.act); },
     };

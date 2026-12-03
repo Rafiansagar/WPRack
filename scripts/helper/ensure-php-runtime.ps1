@@ -1,5 +1,8 @@
 param([string]$Base = "")
 
+# Windows only: PHP's Visual C++ DLLs. Linux PHP runs in Docker with its own libraries.
+if (Get-Variable -Name IsLinux -ValueOnly -ErrorAction SilentlyContinue) { return }
+
 $ErrorActionPreference = "Stop"
 $Base = if ([string]::IsNullOrWhiteSpace($Base)) { Split-Path -Parent $PSScriptRoot } else { $Base }
 $phpDir = Join-Path $Base "php"

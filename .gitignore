@@ -68,3 +68,13 @@ back/
 /_wordpress-latest.zip
 /_wordpress-latest.zip.part
 /config/path-fix-backup/
+
+# Linux (Docker): container files, temp files, portable PowerShell, the desktop
+# entry, and the program scripts setup writes (php/, mysql/, nginx/ are above)
+/docker/
+/tmp/
+/runtime/
+/WPRack.desktop
+/wp-cli/wp
+/_pma.zip
+/_pma_tmp/

@@ -6,18 +6,18 @@
 #  dashboard's shared Activity log instead of a RichTextBox.
 # ============================================================================
 
-Add-Type -AssemblyName System.Windows.Forms   # cp-sites pumps DoEvents while its jobs run
-
 $script:BASE         = $Base
+. (Join-Path $script:BASE 'scripts\platform.ps1')
+if (-not $script:OnLinux) { Add-Type -AssemblyName System.Windows.Forms }   # cp-sites pumps DoEvents while its jobs run
+
 $script:ScriptsDir   = Join-Path $script:BASE 'scripts'
 $script:HelperDir    = Join-Path $script:BASE 'scripts\helper'
 $script:ConfDir      = Join-Path $script:BASE 'config\nginx'
 $script:DisabledDir  = Join-Path $script:ConfDir 'disabled'
 $script:SitesDir     = Join-Path $script:BASE 'sites'
-$script:MysqlExe     = Join-Path $script:BASE 'mysql\bin\mysql.exe'
-$script:MysqldumpExe = Join-Path $script:BASE 'mysql\bin\mysqldump.exe'
+$script:MysqlExe     = Join-Path $script:BASE (Exe 'mysql\bin\mysql.exe')
+$script:MysqldumpExe = Join-Path $script:BASE (Exe 'mysql\bin\mysqldump.exe')
 $script:PortsFile    = Join-Path $script:BASE 'config\ports.txt'
-
 . (Join-Path $script:ScriptsDir 'cp-core.ps1')
 . (Join-Path $script:ScriptsDir 'cp-stack.ps1')
 . (Join-Path $script:ScriptsDir 'cp-sites.ps1')
@@ -44,18 +44,18 @@ function Flush-UI { }
 function Update-Status { }
 
 function Test-IsSetup {
-    (Test-Path (Join-Path $script:BASE 'nginx\nginx.exe')) -and
-    (Test-Path (Join-Path $script:BASE 'mysql\bin\mysqld.exe')) -and
-    (Test-Path (Join-Path $script:BASE 'php\php-cgi.exe')) -and
+    (Test-Path (Join-Path $script:BASE (Exe 'nginx\nginx.exe'))) -and
+    (Test-Path (Join-Path $script:BASE (Exe 'mysql\bin\mysqld.exe'))) -and
+    (Test-Path (Join-Path $script:BASE (Exe 'php\php-cgi.exe'))) -and
     (Test-Path (Join-Path $script:BASE 'phpmyadmin\index.php')) -and
     (Test-Path (Join-Path $script:BASE 'mysql\my.ini'))
 }
 
 function Get-MissingParts {
     $missing = @()
-    if (-not (Test-Path (Join-Path $script:BASE 'nginx\nginx.exe')))      { $missing += 'Nginx' }
-    if (-not (Test-Path (Join-Path $script:BASE 'mysql\bin\mysqld.exe'))) { $missing += 'MySQL' }
-    if (-not (Test-Path (Join-Path $script:BASE 'php\php-cgi.exe')))      { $missing += 'PHP' }
+    if (-not (Test-Path (Join-Path $script:BASE (Exe 'nginx\nginx.exe'))))      { $missing += 'Nginx' }
+    if (-not (Test-Path (Join-Path $script:BASE (Exe 'mysql\bin\mysqld.exe')))) { $missing += 'MySQL' }
+    if (-not (Test-Path (Join-Path $script:BASE (Exe 'php\php-cgi.exe'))))      { $missing += 'PHP' }
     if (-not (Test-Path (Join-Path $script:BASE 'phpmyadmin\index.php'))) { $missing += 'phpMyAdmin' }
     if (-not (Test-Path (Join-Path $script:BASE 'mysql\my.ini')))         { $missing += 'MySQL config' }
     return $missing

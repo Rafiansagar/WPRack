@@ -1,16 +1,19 @@
 {
   "php": {
     "default": "8.3.31",
-    "min": "8.3.0"
+    "min": "8.3.0",
+    "image": "php:{v}-fpm"
   },
   "nginx": {
     "version": "1.26.3",
     "url": "https://nginx.org/download/nginx-{v}.zip",
-    "folder": "nginx-{v}"
+    "folder": "nginx-{v}",
+    "image": "nginx:{v}"
   },
   "mysql": {
     "version": "8.0.36",
-    "url": "https://cdn.mysql.com/archives/mysql-{mm}/mysql-{v}-winx64.zip"
+    "url": "https://cdn.mysql.com/archives/mysql-{mm}/mysql-{v}-winx64.zip",
+    "image": "mysql:{v}"
   },
   "phpmyadmin": {
     "version": "5.2.2",
@@ -19,12 +22,15 @@
   },
   "mailpit": {
     "version": "1.34.0",
-    "url": "https://github.com/axllent/mailpit/releases/download/v{v}/mailpit-windows-amd64.zip"
+    "url": "https://github.com/axllent/mailpit/releases/download/v{v}/mailpit-windows-amd64.zip",
+    "image": "axllent/mailpit:v{v}"
   },
   "electron": {
     "version": "45.2.3",
     "url": "https://github.com/electron/electron/releases/download/v{v}/electron-v{v}-win32-x64.zip",
     "file": "electron-v{v}-win32-x64.zip",
+    "linuxUrl": "https://github.com/electron/electron/releases/download/v{v}/electron-v{v}-linux-{arch}.zip",
+    "linuxFile": "electron-v{v}-linux-{arch}.zip",
     "sums": "https://github.com/electron/electron/releases/download/v{v}/SHASUMS256.txt"
   },
   "rcedit": {

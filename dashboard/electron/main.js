@@ -33,12 +33,17 @@ const BASE   = path.resolve(DASH, '..');           // <stack>
 const SERVER = path.join(DASH, 'server', 'server.ps1');
 const ICONS  = path.join(DASH, 'icons');
 
-const APP_ICO = path.join(BASE, 'electron', 'localhost-wp.ico');
+// Windows runs the stack's own exes; Linux runs them in Docker (scripts/platform.ps1).
+// Either way the backend is PowerShell: Windows PowerShell, or PowerShell 7 on
+// Linux (control-panel.sh passes the portable copy it fetched in WPRACK_PWSH).
+const WIN = process.platform === 'win32';
+const PS = WIN ? 'powershell.exe' : (process.env.WPRACK_PWSH || 'pwsh');
+const APP_ICO = WIN ? path.join(BASE, 'electron', 'localhost-wp.ico') : path.join(ICONS, 'icon-512.png');
 const APP_ID  = 'localhost-wp.' + crypto.createHash('sha1').update(BASE.toLowerCase()).digest('hex').slice(0, 12);
 
 app.setPath('userData', path.join(BASE, 'electron', 'userdata'));
 // Separate taskbar group (and pin) per stack folder.
-app.setAppUserModelId(APP_ID);
+if (WIN) app.setAppUserModelId(APP_ID);
 
 let win = null;
 let tray = null;
@@ -57,7 +62,7 @@ const atStartup = process.argv.includes('--startup');
 // stack's dashboard is already running it prints that port and exits.
 function startServer() {
   return new Promise((resolve, reject) => {
-    const ps = spawn('powershell.exe', [
+    const ps = spawn(PS, [
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SERVER,
       '-Base', BASE, '-NoWindow', '-ParentPid', String(process.pid),
     ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -111,8 +116,11 @@ function createWindow() {
     title: `WPRack - ${BASE}`,
     // No Windows title bar: the page draws a draggable band, and Windows keeps
     // its own minimise / maximise / close buttons (snap layouts included) on top.
-    titleBarStyle: 'hidden',
-    titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? '#161B22' : '#E9EDF1', symbolColor: nativeTheme.shouldUseDarkColors ? '#E3E8EE' : '#1B2330', height: 32 },
+    // Linux keeps its desktop's own title bar (the page then draws no band).
+    ...(WIN ? {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? '#161B22' : '#E9EDF1', symbolColor: nativeTheme.shouldUseDarkColors ? '#E3E8EE' : '#1B2330', height: 32 },
+    } : {}),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#161B22' : '#E9EDF1',
     webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false },
   });
@@ -120,7 +128,7 @@ function createWindow() {
 
   // A taskbar pin relaunches this exe (no arguments needed) with the app icon,
   // and is named after the stack folder so two stacks' pins are told apart.
-  win.setAppDetails({
+  if (WIN) win.setAppDetails({
     appId: APP_ID,
     relaunchCommand: `"${process.execPath}"`,
     relaunchDisplayName: `WPRack (${path.basename(BASE)})`,
@@ -241,8 +249,23 @@ let loginApplied = null;
 function applyLoginItem() {
   if (!settings || loginApplied === settings.startup) return;
   loginApplied = settings.startup;
+  if (!WIN) return applyLinuxAutostart(!!settings.startup);
   try {
     app.setLoginItemSettings({ openAtLogin: !!settings.startup, path: process.execPath, args: ['--startup'], name: APP_ID });
+  } catch { }
+}
+
+// Linux: a desktop entry in ~/.config/autostart, named per stack folder, that
+// starts this stack's control-panel.sh with --startup.
+function applyLinuxAutostart(on) {
+  try {
+    const dir = path.join(process.env.XDG_CONFIG_HOME || path.join(require('os').homedir(), '.config'), 'autostart');
+    const file = path.join(dir, `${APP_ID}.desktop`);
+    if (!on) { if (fs.existsSync(file)) fs.unlinkSync(file); return; }
+    const q = s => '"' + String(s).replace(/(["`$\\])/g, '\\$1') + '"';
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, ['[Desktop Entry]', 'Type=Application', `Name=WPRack (${path.basename(BASE)})`,
+      `Exec=sh ${q(path.join(BASE, 'control-panel.sh'))} --startup`, `Icon=${APP_ICO}`, 'Terminal=false', 'X-GNOME-Autostart-enabled=true', ''].join('\n'));
   } catch { }
 }
 
@@ -264,7 +287,7 @@ function stopForShutdown() {
   quitting = true;
   const st = status;
   if (st && !st.busy && !Object.values(st.services || {}).some(Boolean)) return;   // already stopped
-  spawnSync('powershell.exe', [
+  spawnSync(PS, [
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(DASH, 'server', 'stop.ps1'), '-Base', BASE,
   ], { windowsHide: true, timeout: 90000 });
 }
@@ -290,6 +313,7 @@ function logShortcuts(msg) {
 // folder is renamed it no longer matches, and the exe is renamed once the app
 // has quit.
 function brandExeAfterQuit() {
+  if (!WIN) return;
   try {
     const want = `1|WPRack - ${SHORTCUT_TAIL.replace(/\.lnk$/i, '')}`;
     const marker = path.join(BASE, 'electron', 'branded.txt');
@@ -391,6 +415,8 @@ function removeMovedLoginItems() {
 
 let toastReady = false;
 function ensureToastShortcut() {
+  // Linux desktops show notifications without any shortcut.
+  if (!WIN) { try { toastReady = Notification.isSupported(); } catch { toastReady = false; } return; }
   fixStackShortcut();
   renameOldShortcut(OLD_SHORTCUT, SHORTCUT);
   removeStrayStartShortcuts();
@@ -422,7 +448,7 @@ let balloonAction = null;
 const toasts = new Set();   // kept referenced until closed, or click handlers are lost
 function notify(title, content, level, onClick, opts = {}) {
   const balloon = () => {
-    if (!tray) return;
+    if (!tray || !WIN) return;
     balloonAction = onClick || null;
     tray.displayBalloon({ title, content, iconType: { err: 'error', warn: 'warning' }[level] || 'info', respectQuietTime: true });
   };

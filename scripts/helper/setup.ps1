@@ -1,5 +1,11 @@
 ﻿param([string]$Base = "", [string]$PhpVersion = "")
 
+# Linux runs the stack in Docker: its own setup (same folders and config files).
+if (Get-Variable -Name IsLinux -ValueOnly -ErrorAction SilentlyContinue) {
+    & (Join-Path $PSScriptRoot 'setup-linux.ps1') -Base $Base -PhpVersion $PhpVersion
+    return
+}
+
 $Base = if ([string]::IsNullOrWhiteSpace($Base)) { Split-Path -Parent (Split-Path -Parent $PSScriptRoot) } else { $Base }
 $Base = $Base.TrimEnd('\').TrimEnd('/')
 $ErrorActionPreference = "Stop"

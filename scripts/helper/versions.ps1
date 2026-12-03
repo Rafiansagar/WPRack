@@ -49,6 +49,13 @@ function Resolve-PhpZipUrl([string]$version) {
 # Every x64 NTS PHP build for Windows at or above $min, newest first.
 function Get-PhpVersionList([string]$min) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    # Linux builds from the official php:<v>-fpm Docker images: every PHP release has one.
+    if (Get-Variable -Name IsLinux -ValueOnly -ErrorAction SilentlyContinue) {
+        try {
+            $j = Invoke-RestMethod -Uri 'https://www.php.net/releases/index.php?json&version=8&max=300' -TimeoutSec 15
+            return @($j.PSObject.Properties.Name | Where-Object { $_ -match '^\d+\.\d+\.\d+$' -and [version]$_ -ge [version]$min } | Sort-Object { [version]$_ } -Descending)
+        } catch { return @() }
+    }
     $found = @{}
     foreach ($page in 'https://windows.php.net/downloads/releases/', 'https://windows.php.net/downloads/releases/archives/') {
         try {

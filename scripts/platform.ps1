@@ -1,0 +1,309 @@
+# ============================================================================
+#  platform.ps1  -  Windows or Linux
+#  Windows runs the stack's own programs (nginx.exe, mysqld.exe, php-cgi.exe,
+#  mailpit.exe) straight from the stack folder, as it always has.
+#  Linux runs the same parts in Docker, from their official images:
+#    mysql    mysql:<version>             MySQL on 127.0.0.1:3307
+#    php      wprack-php:<version>        php:<version>-fpm with WordPress's
+#                                         extensions, built once by setup
+#    nginx    nginx:<version>             sites, phpMyAdmin, port 80
+#    mailpit  axllent/mailpit:v<version>  mail catcher
+#  Every container uses the host's network (same ports as on Windows, and a
+#  new site's port needs no container change) and sees the stack folder at the
+#  same path as the host, so config files, logs and wp-config paths read the
+#  same inside and out. PHP, MySQL and Mailpit run as the signed-in user, so
+#  their files stay that user's own.
+#  The stack's usual program paths hold small scripts on Linux (php/php,
+#  mysql/bin/mysql, nginx/nginx...) that run the program in its container
+#  (docker/run), so the rest of WPRack calls them as it calls the exes.
+#  Dot-sourced by bridge.ps1, the helpers and setup; $script:BASE may be unset.
+# ============================================================================
+
+$script:OnLinux = [bool](Get-Variable -Name IsLinux -ValueOnly -ErrorAction SilentlyContinue)
+
+# A Windows program path as this system names it: 'mysql\bin\mysqld.exe' stays
+# as it is on Windows and is 'mysql\bin\mysqld' on Linux. PHP's server is
+# php-cgi on Windows and php-fpm on Linux.
+function Exe([string]$rel) {
+    if (-not $script:OnLinux) { return $rel }
+    return ($rel -replace 'php-cgi\.exe$', 'php-fpm' -replace '\.exe$', '')
+}
+
+# Temporary files the stack's programs read: inside the stack folder on Linux,
+# because only that folder is seen by the containers.
+function Set-StackTemp([string]$base) {
+    if (-not $script:OnLinux -or -not $base) { return }
+    $t = Join-Path $base 'tmp'
+    if (-not (Test-Path -LiteralPath $t)) { New-Item -ItemType Directory -Force -Path $t | Out-Null }
+    $env:TEMP = $t
+}
+
+# The address other devices on the network reach this computer at.
+function Get-HostIp {
+    if (-not $script:OnLinux) {
+        $ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -ne $null -and $_.NetAdapter.Status -eq 'Up' } | Select-Object -First 1).IPv4Address.IPAddress
+        if ($ip) { return $ip } else { return '127.0.0.1' }
+    }
+    try {
+        foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+            if ($n.OperationalStatus -ne 'Up' -or $n.NetworkInterfaceType -eq 'Loopback') { continue }
+            if ($n.Name -match '^(docker|br-|veth|virbr|lxc|cni|flannel|tun|tap)') { continue }
+            $p = $n.GetIPProperties()
+            if (-not @($p.GatewayAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' }).Count) { continue }
+            $a = $p.UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1
+            if ($a) { return $a.Address.ToString() }
+        }
+    } catch { }
+    return '127.0.0.1'
+}
+
+# Opens a folder, a file or a link the desktop's own way.
+function Open-Path([string]$target) {
+    if ($script:OnLinux) { Start-Process -FilePath 'xdg-open' -ArgumentList "`"$target`"" -RedirectStandardOutput '/dev/null' -RedirectStandardError '/dev/null' }
+    else { Start-Process explorer.exe $target }
+}
+
+# ---- Docker (Linux) ------------------------------------------------------------
+# What stands in the way of using Docker, as log lines; empty when it is ready.
+function Get-DockerProblem {
+    if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+        return @('Docker is not installed. WPRack runs MySQL, PHP and Nginx in Docker on Linux.') + @(Get-DockerInstallHint)
+    }
+    $code = 0
+    try { $out = (& docker info --format '{{.ServerVersion}}' 2>&1 | ForEach-Object { "$_" }) -join ' '; $code = $LASTEXITCODE }
+    catch { return @("The docker command here does not run ($($_.Exception.Message.Split([char]10)[0])).") + @(Get-DockerInstallHint) }
+    if ($code -ne 0) {
+        if ($out -match 'permission denied') {
+            return @('Docker is installed, but this user may not use it yet.',
+                     'Run once:  sudo usermod -aG docker $USER  - then sign out and back in.')
+        }
+        return @('Docker is installed but not running.', 'Start it:  sudo systemctl enable --now docker  (or open Docker Desktop).')
+    }
+    & docker compose version 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { return @('Docker Compose (the "docker compose" command) is missing.') + @(Get-DockerInstallHint) }
+    return @()
+}
+
+function Get-DockerInstallHint {
+    $id = ''
+    if (Test-Path '/etc/os-release') {
+        $t = Get-Content -Raw '/etc/os-release'
+        $m = [regex]::Match($t, '(?m)^ID_LIKE="?([^"\r\n]+)'); if ($m.Success) { $id = $m.Groups[1].Value }
+        $m = [regex]::Match($t, '(?m)^ID="?([^"\r\n]+)');      if ($m.Success) { $id = "$($m.Groups[1].Value) $id" }
+    }
+    $after = 'sudo systemctl enable --now docker && sudo usermod -aG docker $USER  - then sign out and back in.'
+    if ($id -match 'arch')            { return @('Install it:  sudo pacman -S docker docker-compose', "Then:  $after") }
+    if ($id -match 'fedora|rhel')     { return @('Install it:  sudo dnf install docker-ce docker-compose-plugin  (docs.docker.com/engine/install)', "Then:  $after") }
+    if ($id -match 'suse')            { return @('Install it:  sudo zypper install docker docker-compose', "Then:  $after") }
+    if ($id -match 'ubuntu|debian')   { return @('Install it:  sudo apt install docker.io docker-compose-v2  (Debian 12: docker-compose)', "Then:  $after") }
+    return @('Install Docker Engine with the compose plugin: docs.docker.com/engine/install', "Then:  $after")
+}
+
+# Containers of one stack folder share a Compose project named after it, so
+# two stack folders never touch each other's containers.
+function Get-DockerProject([string]$base) {
+    $b = $base.TrimEnd('/')
+    $sha = [Security.Cryptography.SHA1]::Create()
+    try { $h = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($b)) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+    return 'wprack-' + $h.Substring(0, 10)
+}
+
+# Process names WPRack uses for its parts, and their Docker services.
+$script:DockerService = @{ mysqld = 'mysql'; 'php-cgi' = 'php'; 'php-fpm' = 'php'; nginx = 'nginx'; mailpit = 'mailpit' }
+
+# Running WPRack containers: @{ '<stack folder>' = @('mysql','php',...) }.
+# Read at most once a second: the dashboard asks for status often.
+$script:DockerPs = $null
+$script:DockerPsAt = [DateTime]::MinValue
+function Get-DockerRunning([switch]$Fresh) {
+    if (-not $Fresh -and $null -ne $script:DockerPs -and ((Get-Date) - $script:DockerPsAt).TotalMilliseconds -lt 1000) { return $script:DockerPs }
+    $map = @{}
+    # No Docker (or none that runs) simply means nothing of the stack is running.
+    $ok = $false
+    try { $lines = & docker ps --filter 'label=wprack.base' --format '{{.Label "wprack.base"}}|{{.Label "com.docker.compose.service"}}' 2>$null; $ok = $LASTEXITCODE -eq 0 } catch { }
+    if ($ok) {
+        foreach ($l in @($lines)) {
+            $i = "$l".LastIndexOf('|'); if ($i -lt 1) { continue }
+            $b = "$l".Substring(0, $i); $s = "$l".Substring($i + 1)
+            if (-not $map.ContainsKey($b)) { $map[$b] = New-Object Collections.ArrayList }
+            [void]$map[$b].Add($s)
+        }
+    }
+    $script:DockerPs = $map
+    $script:DockerPsAt = Get-Date
+    return $map
+}
+
+function Test-DockerService([string]$svc) {
+    $m = Get-DockerRunning
+    $b = $script:BASE.TrimEnd('/')
+    return [bool]($m.ContainsKey($b) -and $m[$b].Contains($svc))
+}
+
+# Image names from versions.json (PHP: the version setup built, php/version.txt).
+function Get-DockerImages([string]$base) {
+    . (Join-Path $base 'scripts\helper\versions.ps1')
+    $V = Get-StackVersions $base
+    $phpFile = Join-Path $base 'php\version.txt'
+    $php = if (Test-Path -LiteralPath $phpFile) { "$(Get-Content -LiteralPath $phpFile -TotalCount 1)".Trim() } else { $V.php.default }
+    [ordered]@{
+        mysql   = Expand-VersionUrl $V.mysql.image $V.mysql.version
+        php     = "wprack-php:$php"
+        nginx   = Expand-VersionUrl $V.nginx.image $V.nginx.version
+        mailpit = Expand-VersionUrl $V.mailpit.image $V.mailpit.version
+    }
+}
+
+function Get-UserIds {
+    $u = "$(& id -u)".Trim(); $g = "$(& id -g)".Trim()
+    return "$u`:$g"
+}
+
+# docker/compose.json for this stack: one service per part, with the command
+# line each needs now (MySQL's tuning flags, PHP's extra ini folder).
+function Write-ComposeFile([hashtable]$cmd, [hashtable]$envs) {
+    $b = $script:BASE.TrimEnd('/')
+    $img = Get-DockerImages $b
+    $proj = Get-DockerProject $b
+    $ids = Get-UserIds
+    $svc = [ordered]@{}
+    $entry = @{ mysql = 'mysqld'; php = 'php-fpm'; nginx = 'nginx'; mailpit = '/mailpit' }
+    foreach ($s in 'mysql', 'php', 'nginx', 'mailpit') {
+        $d = [ordered]@{
+            image          = $img[$s]
+            container_name = "$proj-$s"
+            network_mode   = 'host'
+            entrypoint     = @($entry[$s])
+            command        = @($cmd[$s])
+            volumes        = @("$b`:$b")
+            working_dir    = $b
+            labels         = [ordered]@{ 'wprack.base' = $b }
+            environment    = [ordered]@{ HOME = '/tmp' }
+        }
+        # Nginx stays root inside its container: it needs port 80, and reads the
+        # site files wherever the home folder's permissions allow.
+        if ($s -ne 'nginx') { $d.user = $ids }
+        if ($envs -and $envs[$s]) { foreach ($k in $envs[$s].Keys) { $d.environment[$k] = $envs[$s][$k] } }
+        if ($s -eq 'mysql') { $d.stop_grace_period = '120s' }
+        if ($s -eq 'nginx') { $d.stop_signal = 'SIGQUIT' }
+        $svc[$s] = $d
+    }
+    $doc = [ordered]@{ name = $proj; services = $svc }
+    $dir = Join-Path $b 'docker'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $file = Join-Path $dir 'compose.json'
+    [IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $doc -Depth 8), (New-Object Text.UTF8Encoding $false))
+    return $file
+}
+
+# The command lines kept between starts (docker/commands.json), so starting one
+# part rewrites the compose file without changing the others.
+function Get-DockerCommands {
+    $f = Join-Path $script:BASE 'docker\commands.json'
+    $c = @{ cmd = @{}; env = @{} }
+    if (Test-Path -LiteralPath $f) {
+        try {
+            $j = Get-Content -Raw -LiteralPath $f | ConvertFrom-Json
+            foreach ($p in $j.cmd.PSObject.Properties) { $c.cmd[$p.Name] = @($p.Value) }
+            foreach ($p in $j.env.PSObject.Properties) { $e = @{}; foreach ($q in $p.Value.PSObject.Properties) { $e[$q.Name] = "$($q.Value)" }; $c.env[$p.Name] = $e }
+        } catch { }
+    }
+    return $c
+}
+
+# Starts one part ('mysqld', 'php-cgi', 'nginx', 'mailpit') in its container
+# with this command line. Returns $true when Docker started it.
+function Start-DockerService([string]$name, [string[]]$command, [hashtable]$environment) {
+    $s = $script:DockerService[$name]
+    $c = Get-DockerCommands
+    $c.cmd[$s] = @($command)
+    $c.env[$s] = if ($environment) { $environment } else { @{} }
+    $b = $script:BASE.TrimEnd('/')
+    foreach ($k in 'mysql', 'php', 'nginx', 'mailpit') { if (-not $c.cmd.ContainsKey($k)) { $c.cmd[$k] = @() } }
+    [IO.File]::WriteAllText((Join-Path $b 'docker\commands.json'), (ConvertTo-Json -InputObject $c -Depth 6), (New-Object Text.UTF8Encoding $false))
+    $file = Write-ComposeFile $c.cmd $c.env
+    $out = & docker compose -f $file up -d --no-deps --force-recreate $s 2>&1 | ForEach-Object { "$_" }
+    $ok = $LASTEXITCODE -eq 0
+    $script:DockerPsAt = [DateTime]::MinValue
+    if (-not $ok) { Write-Log "  Docker could not start $s`: $((@($out) | Select-Object -Last 3) -join ' ')" 'err' }
+    return $ok
+}
+
+# Stops one part's container (and its processes with it).
+function Stop-DockerService([string]$name, [int]$timeout = 10) {
+    $s = $script:DockerService[$name]
+    $file = Join-Path $script:BASE 'docker\compose.json'
+    try {
+        if (Test-Path -LiteralPath $file) { & docker compose -f $file stop -t $timeout $s 2>&1 | Out-Null }
+        else { & docker stop -t $timeout "$(Get-DockerProject $script:BASE)-$s" 2>&1 | Out-Null }
+    } catch { }
+    $script:DockerPsAt = [DateTime]::MinValue
+}
+
+# The last lines a part printed, for the log when it did not come up.
+function Get-DockerLogTail([string]$name, [int]$lines = 3) {
+    $c = "$(Get-DockerProject $script:BASE)-$($script:DockerService[$name])"
+    $out = try { & docker logs --tail $lines $c 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ } } catch { @() }
+    return (@($out) -join ' | ')
+}
+
+# ---- program scripts (Linux) ---------------------------------------------------
+# docker/run runs a program in its part's container: inside the running one
+# when it is up, else in a throwaway one from the same image. The stack folder
+# is at the same path inside, the user the same (Nginx: root, as it runs).
+$script:DockerRunScript = @'
+#!/bin/sh
+# WPRack (Linux): runs one of the stack's programs in its Docker container.
+#   docker/run <service> <program> [arguments]
+# Written by scripts/platform.ps1. The stack folder is at the same path inside.
+svc=$1; shift
+BASE=$(cd "$(dirname "$0")/.." && pwd)
+img=$(sed -n "s/^$svc=//p" "$BASE/docker/images.txt" 2>/dev/null)
+[ -n "$img" ] || { echo "WPRack: no Docker image set for $svc - run setup." >&2; exit 127; }
+user="$(id -u):$(id -g)"
+[ "$svc" = nginx ] && user=0:0
+case "$PWD" in "$BASE"|"$BASE"/*) wd=$PWD ;; *) wd=$BASE ;; esac
+scan=${PHP_INI_SCAN_DIR:-/usr/local/etc/php/conf.d}
+tty=; [ -t 0 ] && [ -t 1 ] && tty=-t
+id=$(docker ps -q --filter "label=wprack.base=$BASE" --filter "label=com.docker.compose.service=$svc" 2>/dev/null | head -n 1)
+if [ -n "$id" ]; then
+  exec docker exec -i $tty -u "$user" -w "$wd" -e HOME=/tmp -e PHP_INI_SCAN_DIR="$scan" "$id" "$@"
+fi
+prog=$1; shift
+exec docker run --rm -i $tty --network host -u "$user" -v "$BASE:$BASE" -w "$wd" -e HOME=/tmp -e PHP_INI_SCAN_DIR="$scan" --entrypoint "$prog" "$img" "$@"
+'@
+
+# The scripts at the stack's usual program paths, for the parts named
+# ('mysql', 'php', 'nginx', 'mailpit', 'wp'); docker/run and docker/images.txt every time.
+function Write-DockerWrappers([string]$base, [string[]]$parts) {
+    $b = $base.TrimEnd('/')
+    $enc = New-Object Text.UTF8Encoding $false
+    $dir = Join-Path $b 'docker'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $files = @(Join-Path $dir 'run')
+    [IO.File]::WriteAllText($files[0], $script:DockerRunScript.Replace("`r`n", "`n") + "`n", $enc)
+    $img = Get-DockerImages $b
+    [IO.File]::WriteAllText((Join-Path $dir 'images.txt'), (($img.Keys | ForEach-Object { "$_=$($img[$_])" }) -join "`n") + "`n", $enc)
+
+    $top = 'b=$(cd "$(dirname "$0")/.." && pwd)'
+    $map = [ordered]@{}
+    if ($parts -contains 'mysql') {
+        foreach ($p in 'mysqld', 'mysql', 'mysqldump', 'mysqladmin') { $map["mysql/bin/$p"] = "exec `"`$(dirname `"`$0`")/../../docker/run`" mysql $p `"`$@`"" }
+    }
+    if ($parts -contains 'php') {
+        $map['php/php']     = 'exec "$(dirname "$0")/../docker/run" php php "$@"'
+        $map['php/php-fpm'] = 'exec "$(dirname "$0")/../docker/run" php php-fpm "$@"'
+    }
+    if ($parts -contains 'nginx') {
+        $map['nginx/nginx'] = "$top`nexec `"`$b/docker/run`" nginx nginx -p `"`$b/nginx/`" -c conf/nginx.conf -e logs/error.log `"`$@`""
+    }
+    if ($parts -contains 'mailpit') { $map['mailpit/mailpit'] = 'exec "$(dirname "$0")/../docker/run" mailpit /mailpit "$@"' }
+    if ($parts -contains 'wp')      { $map['wp-cli/wp'] = "$top`nexec `"`$b/php/php`" `"`$b/wp-cli/wp-cli.phar`" `"`$@`"" }
+    foreach ($rel in $map.Keys) {
+        $f = Join-Path $b $rel
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $f) | Out-Null
+        [IO.File]::WriteAllText($f, "#!/bin/sh`n# WPRack (Linux): runs this program in its Docker container (docker/run).`n$($map[$rel])`n", $enc)
+        $files += $f
+    }
+    & chmod +x @files
+}

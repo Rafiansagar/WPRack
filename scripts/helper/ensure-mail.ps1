@@ -16,6 +16,7 @@ $ProgressPreference = "SilentlyContinue"
 
 . (Join-Path $PSScriptRoot 'download.ps1')
 . (Join-Path $PSScriptRoot 'versions.ps1')
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'platform.ps1')
 
 # On unless config\mail-catcher.txt says "off" (the dashboard's switch writes it).
 $stateFile = Join-Path $Base 'config\mail-catcher.txt'
@@ -36,6 +37,9 @@ if (Test-Path $ini) {
     $new = foreach ($line in $old) {
         if ($line -match '^\s*SMTP\s*=') { if ($on) { 'SMTP = 127.0.0.1' } else { 'SMTP = localhost' } }
         elseif ($line -match '^\s*smtp_port\s*=') { if ($on) { 'smtp_port = 1025' } else { 'smtp_port = 25' } }
+        # Linux PHP ignores SMTP/smtp_port and hands mail to a sendmail program:
+        # Mailpit's own, built into WPRack's PHP image. Off: PHP's default again.
+        elseif ($script:OnLinux -and $line -match '^\s*;?\s*sendmail_path\s*=') { if ($on) { 'sendmail_path = "/usr/local/bin/mailpit sendmail -S 127.0.0.1:1025"' } else { ';sendmail_path =' } }
         elseif ($line -match '^\s*auto_prepend_file\s*=\s*(.*)$') {
             # Only an empty value, or ours (moved stack folder, or an earlier
             # name: mail-catcher.php, mail-from.php); never someone else's file.
@@ -59,6 +63,28 @@ if (-not $on) { return }
 $V = Get-StackVersions $Base
 if (-not $V.mailpit) { return }
 $ver  = $V.mailpit.version
+
+# Linux: Mailpit's official Docker image (platform.ps1 runs it).
+if ($script:OnLinux) {
+    $dir  = Join-Path $Base 'mailpit'
+    $mark = Join-Path $dir 'version.txt'
+    $have = if (Test-Path $mark) { "$(Get-Content -LiteralPath $mark -TotalCount 1)".Trim() } else { '' }
+    $img  = Expand-VersionUrl $V.mailpit.image $ver
+    if (@(Get-DockerProblem).Count) { if (-not (Test-Path (Join-Path $dir 'mailpit'))) { Write-Host "[!] Mail catcher not set up yet - Docker is not ready." }; return }
+    & docker image inspect $img 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0 -and $have -eq $ver -and (Test-Path (Join-Path $dir 'mailpit'))) { return }
+    if ($LASTEXITCODE -ne 0) {
+        Step "Downloading Mailpit $ver (mail catcher, Docker image $img)..."
+        & docker pull -q $img 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Host "[!] Could not download the Mailpit image $img."; return }
+    }
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    Set-Content -LiteralPath $mark -Value $ver
+    Write-DockerWrappers $Base @('mailpit')
+    OK "Mailpit $ver installed."
+    return
+}
+
 $dir  = Join-Path $Base 'mailpit'
 $exe  = Join-Path $dir 'mailpit.exe'
 $mark = Join-Path $dir 'version.txt'

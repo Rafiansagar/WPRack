@@ -19,7 +19,8 @@
 function Get-StackPathFiles {
     $b = $script:BASE
     $files = New-Object Collections.Generic.List[string]
-    foreach ($rel in 'nginx\conf\nginx.conf', 'mysql\my.ini', 'php\php.ini', 'wp-cli\wp.bat') {
+    # Linux (Docker): the saved container command lines hold the folder path too.
+    foreach ($rel in 'nginx\conf\nginx.conf', 'mysql\my.ini', 'php\php.ini', 'wp-cli\wp.bat', 'php\php-fpm.conf', 'docker\commands.json', 'docker\compose.json') {
         $f = Join-Path $b $rel
         if (Test-Path -LiteralPath $f) { $files.Add($f) }
     }
@@ -31,7 +32,10 @@ function Get-StackPathFiles {
     return $files.ToArray()
 }
 
-function Format-StackPath([string]$p) { $p.Trim().Trim('"').Replace('/', '\').TrimEnd('\') }
+function Format-StackPath([string]$p) {
+    if ($script:OnLinux) { return $p.Trim().Trim('"').TrimEnd('/') }
+    $p.Trim().Trim('"').Replace('/', '\').TrimEnd('\')
+}
 
 # Stack folders the config files were written for, other than this one. Read
 # from the lines setup itself writes: MySQL's basedir, Nginx's pid file and
@@ -43,6 +47,7 @@ function Get-StoredStackBases {
     if (-not (Test-Path -LiteralPath (Join-Path $b 'mysql\my.ini'))) { return @() }
     $rules = @(
         @('mysql\my.ini',          '(?im)^\s*basedir\s*=\s*"?(.+?)[\\/]mysql"?\s*$'),
+        @('mysql\my.ini',          '(?im)^\s*datadir\s*=\s*"?(.+?)[\\/]mysql[\\/]data"?\s*$'),
         @('nginx\conf\nginx.conf', '(?im)^\s*pid\s+"?(.+?)[\\/]nginx[\\/]logs[\\/]nginx\.pid"?\s*;'),
         @('php\php.ini',           '(?im)^\s*extension_dir\s*=\s*"?(.+?)[\\/]php[\\/]ext"?\s*$')
     )
@@ -202,7 +207,7 @@ function Invoke-FixPaths([string]$arg) {
     }
     $sites = @(Get-Sites | Where-Object { Test-Path -LiteralPath (Join-Path $script:SitesDir "$($_.Name)\public\wp-config.php") })
     $dbs = Get-DbList
-    $php = Join-Path $script:BASE 'php\php.exe'
+    $php = Join-Path $script:BASE (Exe 'php\php.exe')
     $ini = Join-Path $script:BASE 'php\php.ini'
     $fixed = 0; $failed = 0
     for ($i = 0; $i -lt $sites.Count; $i++) {

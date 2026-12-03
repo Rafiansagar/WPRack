@@ -19,7 +19,7 @@ Release: `v3.0.5` · formerly **localhost-wp**
 ## Contents
 
 - [Why WPRack](#why-wprack)
-- [Quick start](#quick-start)
+- [Quick start](#quick-start) Â· [Linux](#linux)
 - [Everyday use](#everyday-use)
 - [Addresses and logins](#addresses-and-logins)
 - [Features](#features)
@@ -61,6 +61,16 @@ Release: `v3.0.5` · formerly **localhost-wp**
 4. **Start the stack** and click **New site**. Your WordPress site opens at `http://localhost:9001`.
 
 After the first run you don't need the bat: use `WPRack.lnk` in the folder, the Start menu entry, or pin the window to the taskbar.
+
+### Linux
+
+The same app and dashboard run on Linux (x86_64 or arm64; Arch, Debian, Ubuntu, Fedora and others). There the stack runs in **Docker**, from the official images (`mysql`, `nginx`, `php:<version>-fpm`, `axllent/mailpit`), with the same ports, folders and config files as on Windows.
+
+1. **Docker** with the compose plugin, usable without sudo. For example on Ubuntu or Debian: `sudo apt install docker.io docker-compose-v2`, then `sudo usermod -aG docker $USER` and sign out and back in. On Arch: `sudo pacman -S docker docker-compose`, then `sudo systemctl enable --now docker`. The app tells you what's missing.
+2. **Open the app:** `sh control-panel.sh`. The first run gets PowerShell 7 (if `pwsh` isn't installed) and the app's window into the stack folder.
+3. **Run setup** as above. It pulls the images and builds a PHP image with WordPress's extensions (a few minutes, once per PHP version). After that, open `WPRack.desktop` in the folder.
+
+MySQL, PHP-FPM and Mailpit listen on 127.0.0.1 only and run as your user, so site files stay yours. Nginx runs as root inside its container (it serves port 80). `php/php`, `mysql/bin/mysql` and `wp-cli/wp` are small scripts that run those programs in their containers.
 
 > **Coming from localhost-wp?** Only the name changed. Your folder, sites, databases, settings and taskbar pin stay as they are. The app renames its own shortcuts to WPRack the next time it starts; files inside the stack (`electron\localhost-wp.exe`, `scripts\php\localhost-wp.php` and others) keep their old names on purpose.
 

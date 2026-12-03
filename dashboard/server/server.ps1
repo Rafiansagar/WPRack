@@ -17,7 +17,14 @@ param([string]$Base, [int]$Port = 7070, [switch]$NoWindow, [switch]$Restarted, [
 
 $baseArg = $Base
 
-Add-Type -AssemblyName System.Windows.Forms
+$OnLinuxHost = [bool](Get-Variable -Name IsLinux -ValueOnly -ErrorAction SilentlyContinue)
+if (-not $OnLinuxHost) { Add-Type -AssemblyName System.Windows.Forms }
+
+# A message box on Windows; on Linux the text goes to stderr (the Electron shell shows it).
+function Show-Fatal([string]$text) {
+    if ($OnLinuxHost) { [Console]::Error.WriteLine("WPRack dashboard: $text"); return }
+    [System.Windows.Forms.MessageBox]::Show($text, 'WPRack dashboard', 'OK', 'Error') | Out-Null
+}
 
 $Root = Split-Path -Parent $PSScriptRoot
 
@@ -35,15 +42,14 @@ if (-not $Base) {
     if (Test-Path $baseFile) { $Base = "$(Get-Content -LiteralPath $baseFile -TotalCount 1)".Trim() }
 }
 if (-not (Test-Stack $Base)) {
-    [System.Windows.Forms.MessageBox]::Show(
-        "No WPRack stack found above:`r`n$Root`r`n`r`nKeep the dashboard folder inside the stack folder, or write the stack path in dashboard\base.txt.",
-        'WPRack dashboard', 'OK', 'Error') | Out-Null
+    Show-Fatal "No WPRack stack found above:`r`n$Root`r`n`r`nKeep the dashboard folder inside the stack folder, or write the stack path in dashboard\base.txt."
     exit 1
 }
 $Base = (Resolve-Path -LiteralPath $Base).Path
 
 function Open-Window {
     if (-not $NoWindow) {
+        if ($OnLinuxHost) { try { Start-Process 'xdg-open' -ArgumentList $url -RedirectStandardOutput '/dev/null' -RedirectStandardError '/dev/null' } catch { }; return }
         try { Start-Process 'msedge' -ArgumentList "--app=$url", '--window-size=1440,900' -ErrorAction Stop }
         catch { Start-Process $url }
     }
@@ -82,9 +88,7 @@ for ($p = $Port; $p -lt $Port + 30; $p++) {
     }
 }
 if (-not $listener) {
-    [System.Windows.Forms.MessageBox]::Show(
-        "No free port for the dashboard between $Port and $($Port + 29).",
-        'WPRack dashboard', 'OK', 'Error') | Out-Null
+    Show-Fatal "No free port for the dashboard between $Port and $($Port + 29)."
     exit 1
 }
 $url = "http://localhost:$Port/"
@@ -115,13 +119,28 @@ function Get-SetupOptions {
     if (-not $script:phpVersionList.Count) { $script:phpVersionList = @(Get-PhpVersionList '0.0') }
     $allowed = @($script:phpVersionList | Where-Object { [version]$_ -ge [version]$v.php.min })
     $installed = $null
-    if (Test-Path (Join-Path $script:BASE 'php\php-cgi.exe')) {
+    if (Test-Path (Join-Path $script:BASE (Exe 'php\php-cgi.exe'))) {
         $installed = Get-BinVersion 'php' 'php\php.exe' @('-v') 'PHP\s+([\d.]+)'
     }
     @{
         php   = @{ default = $v.php.default; min = $v.php.min; versions = $allowed; installed = $installed }
         fixed = [ordered]@{ nginx = $v.nginx.version; mysql = $v.mysql.version; phpmyadmin = $v.phpmyadmin.version }
     }
+}
+
+# Reads one JSON line into a dictionary ($o['key'], $o.ContainsKey). Windows
+# PowerShell has the fast .NET Framework reader; PowerShell 7 (Linux) has
+# ConvertFrom-Json -AsHashtable, wrapped to answer the same call.
+function New-JsonReader {
+    if ($OnLinuxHost) {
+        $r = [pscustomobject]@{}
+        $r | Add-Member -MemberType ScriptMethod -Name DeserializeObject -Value { param($s) ConvertFrom-Json -InputObject $s -AsHashtable }
+        return $r
+    }
+    Add-Type -AssemblyName System.Web.Extensions
+    $j = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $j.MaxJsonLength = 16MB
+    return $j
 }
 
 $token      = [guid]::NewGuid().ToString('N')
@@ -131,6 +150,7 @@ $hosts      = @('localhost')
 
 # VS Code's own Code.exe: the code.cmd wrapper on PATH would flash a console window.
 function Get-VsCodeExe {
+    if ($OnLinuxHost) { $cmd = Get-Command code -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($cmd) { return $cmd.Source }; return $null }
     $c = @()
     $cmd = Get-Command code.cmd -ErrorAction SilentlyContinue
     if ($cmd) { $c += Join-Path (Split-Path -Parent (Split-Path -Parent $cmd.Source)) 'Code.exe' }   # <install>\bin\code.cmd
@@ -181,7 +201,7 @@ $script:verCache = @{}
 # First match of $pattern in a binary's version output; cached once found.
 function Get-BinVersion([string]$key, [string]$relExe, [string[]]$exeArgs, [string]$pattern) {
     if ($script:verCache[$key]) { return $script:verCache[$key] }
-    $exe = Join-Path $script:BASE $relExe
+    $exe = Join-Path $script:BASE (Exe $relExe)
     if (-not (Test-Path $exe)) { return $null }
     try {
         $out = (& $exe @exeArgs 2>&1 | ForEach-Object { "$_" }) -join "`n"
@@ -198,7 +218,7 @@ function Get-StackInfo {
     $dataDir = Join-Path $script:BASE 'mysql\data'
     if (Test-Path $myIni) {
         $m = [regex]::Match((Get-Content -Raw -LiteralPath $myIni), '(?m)^\s*datadir\s*=\s*(.+?)\s*$')
-        if ($m.Success) { $dataDir = $m.Groups[1].Value.Replace('/', '\') }
+        if ($m.Success) { $dataDir = if ($OnLinuxHost) { $m.Groups[1].Value } else { $m.Groups[1].Value.Replace('/', '\') } }
     }
     [ordered]@{
         release  = if (Test-Path $verFile) { "$(Get-Content -LiteralPath $verFile -TotalCount 1)".Trim() } else { $null }
@@ -263,9 +283,9 @@ function Start-Op([string]$action, [string]$arg = '') {
     $script:opArg = $arg
     if ($action -eq 'new-site') { $script:wpZipSize = Get-RemoteSize 'https://wordpress.org/latest.zip' }
     $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
-    $iss.ExecutionPolicy = 'Bypass'
+    if (-not $OnLinuxHost) { $iss.ExecutionPolicy = 'Bypass' }   # Linux has no execution policy (setting one fails)
     $rs = [runspacefactory]::CreateRunspace($iss)
-    $rs.Open()
+    try { $rs.Open() } catch { $shared.Busy = $null; throw }
     $rs.SessionStateProxy.SetVariable('shared', $shared)
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
@@ -321,7 +341,7 @@ function Get-MailState {
     }
     [ordered]@{
         enabled   = [bool](Get-MailCatcherOn)
-        installed = Test-Path (Join-Path $script:BASE 'mailpit\mailpit.exe')
+        installed = Test-Path (Join-Path $script:BASE (Exe 'mailpit\mailpit.exe'))
         running   = $on
         unread    = $unread
         total     = $total
@@ -670,20 +690,19 @@ function Get-ErrorGroups {
     $stamp = ($files | ForEach-Object { "$($_.Name):$($_.Length):$($_.LastWriteTimeUtc.Ticks)" }) -join '|'
     if ($null -ne $script:ErrCache -and $stamp -eq $script:ErrStampWas) { return , $script:ErrCache }
     if (-not $script:JsonSer) {
-        Add-Type -AssemblyName System.Web.Extensions
-        $script:JsonSer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
-        $script:JsonSer.MaxJsonLength = 16MB
+        $script:JsonSer = New-JsonReader
     }
     $md5 = [System.Security.Cryptography.MD5]::Create()
     $groups = New-Object 'System.Collections.Generic.Dictionary[string,object]'
     # .old first, so the current file's newer lines win the "latest" fields.
     foreach ($f in ($files | Sort-Object { $_.Name -notlike '*.old.jsonl' }, Name)) {
         $site = $f.Name -replace '(\.old)?\.jsonl$', ''
-        $siteRoot = (Join-Path $script:SitesDir "$site\public") + '\'
+        $sep = [IO.Path]::DirectorySeparatorChar
+        $siteRoot = (Join-Path $script:SitesDir "$site\public") + $sep
         foreach ($ln in (Read-Tail $f.FullName 3145728)) {
             if ($ln[0] -ne '{') { continue }
             try { $o = $script:JsonSer.DeserializeObject($ln) } catch { continue }
-            $type = [int]$o['type']; $file = "$($o['file'])".Replace('/', '\'); $line = [int]$o['line']; $msg = "$($o['msg'])"
+            $type = [int]$o['type']; $file = "$($o['file'])".Replace('/', $sep).Replace('\', $sep); $line = [int]$o['line']; $msg = "$($o['msg'])"
             $key = "$site|$type|$file|$line|$msg"
             $t = [long]$o['t']; $n = if ($o.ContainsKey('n')) { [int]$o['n'] } else { 1 }
             $g = $null
@@ -697,7 +716,7 @@ function Get-ErrorGroups {
             } else {
                 $id = -join ($md5.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($key))[0..7] | ForEach-Object { $_.ToString('x2') })
                 $rel = if ($file.StartsWith($siteRoot, [StringComparison]::OrdinalIgnoreCase)) { $file.Substring($siteRoot.Length) }
-                       elseif ($file.StartsWith($script:BASE + '\', [StringComparison]::OrdinalIgnoreCase)) { $file.Substring($script:BASE.Length + 1) }
+                       elseif ($file.StartsWith($script:BASE + $sep, [StringComparison]::OrdinalIgnoreCase)) { $file.Substring($script:BASE.Length + 1) }
                        else { $file }
                 # "Uncaught X: ... in C:\path\file.php:12" repeats the file and line shown beside it.
                 $short = $msg -replace (' in ' + [regex]::Escape($file) + ':' + $line + '$'), ''
@@ -790,9 +809,7 @@ function Get-NetCalls {
     $stamp = ($files | ForEach-Object { "$($_.Name):$($_.Length):$($_.LastWriteTimeUtc.Ticks)" }) -join '|'
     if ($null -ne $script:NetCache -and $stamp -eq $script:NetStampWas) { return , $script:NetCache }
     if (-not $script:JsonSer) {
-        Add-Type -AssemblyName System.Web.Extensions
-        $script:JsonSer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
-        $script:JsonSer.MaxJsonLength = 16MB
+        $script:JsonSer = New-JsonReader
     }
     $calls = New-Object System.Collections.Generic.List[object]
     foreach ($f in $files) {
@@ -985,8 +1002,17 @@ function Get-TuningLive {
         $o = Invoke-PhpStatus 'status'
         if ($o) { $out.answered = $true; $out.opcache = $o }
     }
-    $ids = @($procs | ForEach-Object { $_.Id })
     $phpPort = (Get-Ports).php
+    if ($OnLinuxHost) {
+        # PHP-FPM in Docker: its worker count is the Stack page's, and busy workers are
+        # the open connections to PHP's port (the containers share this computer's network).
+        $t = Get-Tuning $script:BASE
+        $busy = 0
+        try { $busy = @(& ss -Htn state established "( sport = :$phpPort )" 2>$null | Where-Object { "$_".Trim() }).Count } catch { }
+        $out.php = [ordered]@{ workers = $(if ($t.Contains('workers')) { $t.workers } else { $script:TuningDefaultWorkers }); busy = $busy }
+        return $out
+    }
+    $ids = @($procs | ForEach-Object { $_.Id })
     $busy = @(Get-NetTCPConnection -LocalPort $phpPort -State Established -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess }).Count
     $out.php = [ordered]@{ workers = [math]::Max(1, $procs.Count - 1); busy = $busy }
     return $out
@@ -1061,7 +1087,7 @@ function Handle-Request($ctx) {
             $key = "$((Read-Body $req).key)"
             if (-not $script:Folders.Contains($key)) { Send-Error $ctx 404 'Unknown folder.'; return }
             $dir = Join-Path $script:BASE $script:Folders[$key][0]
-            if (Test-Path $dir) { Start-Process explorer.exe $dir; Write-Log "Opened folder $($script:Folders[$key][0])" }
+            if (Test-Path $dir) { Open-Path $dir; Write-Log "Opened folder $($script:Folders[$key][0])" }
             else { Write-Log "Folder not created yet: $dir" 'warn' }
             Send-Json $ctx @{ ok = $true }
             return
@@ -1189,7 +1215,7 @@ function Handle-Request($ctx) {
                 Start-Process -FilePath $script:VsCode -ArgumentList '-g', "`"$($file):$($g.line)`""
                 Write-Log "Opened $($g.rel) at line $($g.line) in VS Code"
             } else {
-                Start-Process explorer.exe "/select,`"$file`""
+                if ($OnLinuxHost) { Open-Path (Split-Path -Parent $file) } else { Start-Process explorer.exe "/select,`"$file`"" }
                 Write-Log "VS Code not found - showed $($g.rel) in its folder (line $($g.line))." 'warn'
             }
             Send-Json $ctx @{ ok = $true }
@@ -1431,7 +1457,7 @@ function Handle-Request($ctx) {
             $name = [uri]::UnescapeDataString($Matches[1]); $which = $Matches[2]
             if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
             $path = (Get-SiteLogPaths $name)[$which]
-            $rel = $path.Substring($script:BASE.Length).TrimStart('\')
+            $rel = $path.Substring($script:BASE.Length).TrimStart('\', '/')
             if (Test-Path -LiteralPath $path) {
                 try {
                     $fs = [System.IO.File]::Open($path, 'Open', 'Write', 'ReadWrite, Delete')
@@ -1454,12 +1480,12 @@ function Handle-Request($ctx) {
                 'php-log'   { Join-Path $script:SitesDir "$name\public\wp-content\debug.log" }
                 'nginx-log' { Join-Path $script:BASE "logs\nginx\$name-error.log" }
             }
-            $rel = $target.Substring($script:BASE.Length).TrimStart('\')
+            $rel = $target.Substring($script:BASE.Length).TrimStart('\', '/')
             if (-not (Test-Path -LiteralPath $target)) { Write-Log "Not found: $rel" 'warn' }
-            elseif ($what -eq 'sql') { Start-Process explorer.exe $target; Write-Log "Opened folder $rel" }
+            elseif ($what -eq 'sql') { Open-Path $target; Write-Log "Opened folder $rel" }
             else {
                 # Logs open in VS Code when it is here, else Notepad (a .log may have no default app).
-                if ($script:VsCode) { Start-Process -FilePath $script:VsCode -ArgumentList "`"$target`"" } else { Start-Process notepad.exe "`"$target`"" }
+                if ($script:VsCode) { Start-Process -FilePath $script:VsCode -ArgumentList "`"$target`"" } elseif ($OnLinuxHost) { Open-Path $target } else { Start-Process notepad.exe "`"$target`"" }
                 Write-Log "Opened $rel"
             }
             Send-Json $ctx @{ ok = $true }
@@ -1482,14 +1508,14 @@ function Handle-Request($ctx) {
             if ($act -eq 'open-code') {
                 # The WordPress root (public\) when there is one, else the site folder.
                 $dir = if (Test-Path (Join-Path $siteDir 'public')) { Join-Path $siteDir 'public' } else { $siteDir }
-                $rel = $dir.Substring($script:BASE.Length).TrimStart('\')
+                $rel = $dir.Substring($script:BASE.Length).TrimStart('\', '/')
                 if (-not $script:VsCode)      { Write-Log 'VS Code not found on this PC.' 'err' }
                 elseif (-not (Test-Path $dir)) { Write-Log "Directory not found: $dir" 'err' }
                 else { Start-Process -FilePath $script:VsCode -ArgumentList "`"$dir`""; Write-Log "Opened $rel in VS Code" }
                 Send-Json $ctx @{ ok = $true }
                 return
             }
-            if (Test-Path $siteDir) { Start-Process explorer.exe $siteDir; Write-Log "Opened folder sites\$name" }
+            if (Test-Path $siteDir) { Open-Path $siteDir; Write-Log "Opened folder sites\$name" }
             else { Write-Log "Directory not found: $siteDir" 'err' }
             Send-Json $ctx @{ ok = $true }
             return
@@ -1561,5 +1587,9 @@ if ($restart) {
     if ($baseArg) { $argList += @('-Base', "`"$baseArg`"") }
     if ($NoWindow) { $argList += '-NoWindow' }
     if ($ParentPid) { $argList += @('-ParentPid', $ParentPid) }
-    Start-Process powershell -ArgumentList $argList
+    if ($OnLinuxHost) {
+        # The same PowerShell 7 this server runs on (no hidden window to ask for).
+        $argList = @($argList | Where-Object { $_ -notin '-WindowStyle', 'Hidden' })
+        Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $argList
+    } else { Start-Process powershell -ArgumentList $argList }
 }
