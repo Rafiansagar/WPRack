@@ -209,6 +209,14 @@ if (!(Test-Path (P 'mysql\data\mysql'))) {
 # NGINX CONFIGS (as on Windows; Nginx runs as root inside its container)
 # ============================================================
 Step "Writing Nginx configs..."
+# Ports picked earlier stay; Update-NginxPorts (below) moves a taken one.
+function Get-OldPort([string]$rel, [string]$pattern, [int]$default) {
+    $f = P $rel
+    $m = if (Test-Path -LiteralPath $f) { [regex]::Match((Get-Content -Raw -LiteralPath $f), $pattern) }
+    if ($m -and $m.Success) { return [int]$m.Groups[1].Value } else { return $default }
+}
+$HomePort = Get-OldPort 'nginx\conf\nginx.conf' 'listen\s+(\d+)\s+default_server' 80
+$PmaPort  = Get-OldPort 'config\nginx\phpmyadmin.conf' 'listen\s+(\d+)' 8080
 
 @"
 user  root;
@@ -237,7 +245,7 @@ http {
     }
 
     server {
-        listen 80 default_server;
+        listen $HomePort default_server;
         server_name _;
         root "$Base";
         index index.html;
@@ -289,7 +297,7 @@ location ~ \.php$ {
 
 @"
 server {
-    listen 8080;
+    listen $PmaPort;
     server_name localhost;
     root "$Base/phpmyadmin";
     index index.php;
@@ -308,6 +316,7 @@ server {
 }
 "@ | Set-Content (P 'config\nginx\phpmyadmin.conf')
 
+foreach ($l in @(Update-NginxPorts $Base)) { Write-Host "[!] $($l.text.Trim())" }
 OK "Nginx configs written."
 
 # ============================================================

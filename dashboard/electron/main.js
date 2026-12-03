@@ -749,7 +749,7 @@ function buildMenu() {
     { label: 'Start stack', enabled: !busy && !!st.setup && !all && !blocked, click: () => act('/api/stack/start') },
     { label: 'Stop stack (with backup)', visible: any, enabled: !busy, click: () => act('/api/stack/stop', { backup: true }) },
     { label: 'Stop stack (no backup)', visible: any, enabled: !busy, click: () => act('/api/stack/stop', { backup: false }) },
-    { label: 'phpMyAdmin', visible: !!all, click: () => shell.openExternal('http://localhost:8080') },
+    { label: 'phpMyAdmin', visible: !!all, click: () => shell.openExternal(`http://localhost:${(st && st.ports && st.ports.pma) || 8080}`) },
     { label: mailLabel(st), visible: !!(st && st.mail && st.mail.running), click: () => shell.openExternal('http://localhost:8025') },
     { label: 'Mail catcher', type: 'checkbox', checked: !!(st && st.mail && st.mail.enabled),
       visible: !!(st && st.mail && st.mail.enabled != null), enabled: !busy, click: toggleMailCatcher },

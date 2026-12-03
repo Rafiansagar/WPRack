@@ -6,7 +6,7 @@
 #    mysql    mysql:<version>             MySQL on 127.0.0.1:3307
 #    php      wprack-php:<version>        php:<version>-fpm with WordPress's
 #                                         extensions, built once by setup
-#    nginx    nginx:<version>             sites, phpMyAdmin, port 80
+#    nginx    nginx:<version>             sites, phpMyAdmin, port 80 (or the next free)
 #    mailpit  axllent/mailpit:v<version>  mail catcher
 #  Every container uses the host's network (same ports as on Windows, and a
 #  new site's port needs no container change) and sees the stack folder at the
@@ -245,6 +245,72 @@ function Get-DockerLogTail([string]$name, [int]$lines = 3) {
     $c = "$(Get-DockerProject $script:BASE)-$($script:DockerService[$name])"
     $out = try { & docker logs --tail $lines $c 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ } } catch { @() }
     return (@($out) -join ' | ')
+}
+
+# ---- ports (Linux) -------------------------------------------------------------
+# Containers share the host's network, so a port the system already uses (its
+# own nginx or Apache on 80, a dev server on 8080) is not free for the stack.
+
+# Who listens on a port: 'nginx (pid 812)', 'another program', or '' when free.
+# ss names processes of this user only; root's show as another program.
+function Get-PortOwner([int]$port) {
+    if (Get-Command ss -ErrorAction SilentlyContinue) {
+        $lines = @(& ss -Hltnp "sport = :$port" 2>$null | Where-Object { "$_".Trim() })
+        if ($LASTEXITCODE -eq 0) {
+            if (-not $lines.Count) { return '' }
+            $m = [regex]::Match(($lines -join ' '), 'users:\(\("([^"]+)",pid=(\d+)')
+            if ($m.Success) { return "$($m.Groups[1].Value) (pid $($m.Groups[2].Value))" }
+            return 'another program'
+        }
+    }
+    try {
+        $c = New-Object System.Net.Sockets.TcpClient
+        $iar = $c.BeginConnect('127.0.0.1', $port, $null, $null)
+        $busy = $iar.AsyncWaitHandle.WaitOne(250) -and $c.Connected
+        $c.Close()
+        if ($busy) { return 'another program' }
+    } catch { }
+    return ''
+}
+
+# Nginx's own ports, checked before it starts. The home page (80) and
+# phpMyAdmin (8080) move to the next free port when theirs is taken; a site's
+# taken port is reported. Returns @{ text; level } lines for the log.
+function Update-NginxPorts([string]$base) {
+    $b = $base.TrimEnd('/')
+    $m = Get-DockerRunning -Fresh
+    if ($m.ContainsKey($b) -and $m[$b].Contains('nginx')) { return }   # its ports are ours
+    $main = Join-Path $b 'nginx/conf/nginx.conf'
+    $pma  = Join-Path $b 'config/nginx/phpmyadmin.conf'
+    $sites = @(Get-ChildItem -LiteralPath (Join-Path $b 'config/nginx') -Filter *.conf -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -ne $pma })
+    $taken = @(3307, 9000, 1025, 8025)
+    foreach ($f in $sites) { foreach ($x in [regex]::Matches((Get-Content -Raw -LiteralPath $f.FullName), 'listen\s+(\d+)')) { $taken += [int]$x.Groups[1].Value } }
+    $parts = @(
+        @{ file = $main; pattern = '(listen\s+)(\d+)(\s+default_server)'; label = 'home page'; from = @(80) + (8000..8079) },
+        @{ file = $pma;  pattern = '(listen\s+)(\d+)(\s*;)';              label = 'phpMyAdmin'; from = 8080..8099 }
+    )
+    foreach ($p in $parts) {
+        if (-not (Test-Path -LiteralPath $p.file)) { continue }
+        $txt = Get-Content -Raw -LiteralPath $p.file
+        $cur = [regex]::Match($txt, $p.pattern)
+        if (-not $cur.Success) { continue }
+        $port = [int]$cur.Groups[2].Value
+        $owner = Get-PortOwner $port
+        if (-not $owner -and $taken -notcontains $port) { $taken += $port; continue }
+        $new = $p.from | Where-Object { $taken -notcontains $_ -and -not (Get-PortOwner $_) } | Select-Object -First 1
+        if (-not $new) { @{ text = "  Port $port ($($p.label)) is used by $owner, and no free port was found near it."; level = 'err' }; continue }
+        $txt = $txt -replace $p.pattern, ('${1}' + $new + '${3}')
+        [IO.File]::WriteAllText($p.file, $txt, (New-Object Text.UTF8Encoding $false))
+        $taken += $new
+        $why = if ($owner) { "is used by $owner" } else { 'belongs to another part of the stack' }
+        @{ text = "  Port $port $why - WPRack's $($p.label) moves to port $new."; level = 'warn' }
+    }
+    foreach ($f in $sites) {
+        foreach ($x in [regex]::Matches((Get-Content -Raw -LiteralPath $f.FullName), 'listen\s+(\d+)')) {
+            $owner = Get-PortOwner ([int]$x.Groups[1].Value)
+            if ($owner) { @{ text = "  Port $($x.Groups[1].Value) (site $($f.BaseName)) is used by $owner - Nginx cannot start until it is free."; level = 'err' } }
+        }
+    }
 }
 
 # ---- program scripts (Linux) ---------------------------------------------------

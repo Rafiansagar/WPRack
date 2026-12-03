@@ -167,6 +167,7 @@ function Start-Stack {
         Write-Log '  Starting Nginx...' ; Flush-UI
         if ($script:OnLinux) {
             $b = $script:BASE.TrimEnd('/')
+            foreach ($l in @(Update-NginxPorts $b)) { Write-Log $l.text $l.level }
             [void](Start-DockerService 'nginx' @('-p', "$b/nginx/", '-c', 'conf/nginx.conf', '-e', 'logs/error.log', '-g', 'daemon off;'))
             Start-Sleep -Milliseconds 800
             if (-not (Test-Proc 'nginx')) { $tail = Get-DockerLogTail 'nginx'; if ($tail) { Write-Log "  Nginx said: $tail" 'err' } }
