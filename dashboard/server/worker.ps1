@@ -8,8 +8,23 @@ param([string]$Base, [string]$Action, [string]$Arg)
 
 . (Join-Path $PSScriptRoot 'bridge.ps1')
 
+# Linux: setup or start stopped only because this user may not use Docker yet;
+# after Fix Docker access the restarted server runs it again by itself.
+function Set-DockerRetry([string]$what) {
+    $s = Get-DockerStatus -Fresh
+    $shared.DockerRetry = if ($s -and $s.problem -eq 'permission') { $what } else { $null }
+}
+
 switch ($Action) {
     'start'         { Start-Stack }
+    # Linux: the docker group, with a password prompt; the server then restarts with it.
+    'docker-access' {
+        if (Grant-DockerAccess) {
+            if (-not (Get-DockerStatus -Fresh)) { Write-Log 'Docker works now - no need to sign out.' 'ok'; $shared.DockerResume = $true }
+            elseif (Get-Command sg -ErrorAction SilentlyContinue) { Write-Log '  The dashboard restarts with the docker group (no need to sign out).'; $shared.DockerRestart = $true }
+            else { Write-Log 'Sign out and back in once, so this session gets the docker group. Then open WPRack again.' 'warn' }
+        }
+    }
     'stop'          { Stop-Stack }
     'stop-nobackup' { Stop-Stack -NoBackup }
     'reload'        { Invoke-NginxReload | Out-Null }
@@ -39,6 +54,7 @@ switch ($Action) {
             }
         }
         $shared.Progress = $null
+        if ($script:OnLinux -and -not (Test-IsSetup)) { Set-DockerRetry "setup|$Arg" }
         if (Test-IsSetup) {
             Write-Log 'Setup complete - all binaries present.' 'ok'
         } else {
@@ -46,3 +62,4 @@ switch ($Action) {
         }
     }
 }
+if ($script:OnLinux -and $Action -eq 'start') { Set-DockerRetry 'start' }

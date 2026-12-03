@@ -13,6 +13,18 @@
 # ===========================================================================
 BASE=$(cd "$(dirname "$0")" && pwd)
 
+# In the docker group (the dashboard's Fix Docker access adds it) but this
+# session began before that: run with the group now, not after the next sign-in.
+if [ -z "$WPRACK_SG" ] && command -v docker >/dev/null 2>&1 && command -v sg >/dev/null 2>&1 \
+   && ! id -nG | tr ' ' '\n' | grep -qx docker \
+   && getent group docker | cut -d: -f4 | tr ',' '\n' | grep -qx "$(id -un)"; then
+  export WPRACK_SG=1
+  q() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
+  cmd="exec sh $(q "$BASE/control-panel.sh")"
+  for a in "$@"; do cmd="$cmd $(q "$a")"; done
+  exec sg docker -c "$cmd"
+fi
+
 PWSH_VERSION=7.7.0
 PWSH_SHA_x64=c89d9c682d2c403dfe726f3df948e359675235a5bd6fab535776de69729ca0cb
 PWSH_SHA_arm64=e59c89776eaa59790d44b3edd14277435225ab08b6e7603763101b89de83d935

@@ -472,7 +472,7 @@ const DONE = { start: () => 'Start stack', stop: () => 'Stop stack', 'stop-nobac
   setup: () => 'Setup', 'new-site': n => `New site: ${n}`, backup: n => `Backup: ${n}`, delete: n => `Delete site: ${n}`,
   clone: n => `Clone site: ${String(n).split('|')[1] || n}`,
   'db-clean': n => `Clean up database: ${String(n).split('|')[0]}`,
-  'fix-paths': () => 'Fix paths',
+  'fix-paths': () => 'Fix paths', 'docker-access': () => 'Docker access',
   'mail-on': () => 'Mail catcher on', 'mail-off': () => 'Mail catcher off' };
 
 // A job just finished: tell how it went, unless the window is in front.

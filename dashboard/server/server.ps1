@@ -13,7 +13,8 @@
 #  two stacks side by side never answer for each other.
 #  -ParentPid: started by the Electron shell; exit when that process is gone.
 # ============================================================================
-param([string]$Base, [int]$Port = 7070, [switch]$NoWindow, [switch]$Restarted, [int]$ParentPid = 0)
+#  -Then: run this job once started ('start' or 'setup|<php>'), after Fix Docker access.
+param([string]$Base, [int]$Port = 7070, [switch]$NoWindow, [switch]$Restarted, [int]$ParentPid = 0, [string]$Then = '')
 
 $baseArg = $Base
 
@@ -1120,6 +1121,7 @@ function Handle-Request($ctx) {
                 progress = if ($shared.Busy -eq 'new-site') { Get-NewSiteProgress $script:opArg } else { $shared.Progress }
                 seq      = $shared.Seq
                 settings = Get-AppSettings
+                docker   = $(if ($OnLinuxHost) { Get-DockerStatus } else { $null })
             }
             return
         }
@@ -1330,6 +1332,11 @@ function Handle-Request($ctx) {
             return
         }
         '^POST /api/stack/start$'  { Send-Started $ctx 'start'; return }
+        '^POST /api/docker/access$' {
+            if (-not $OnLinuxHost) { Send-Error $ctx 400 'Only on Linux.'; return }
+            Send-Started $ctx 'docker-access'
+            return
+        }
         '^POST /api/stack/fix-paths$' {
             $body = Read-Body $req
             Send-Started $ctx 'fix-paths' $(if ($body -and $body.databases -eq $false) { '0' } else { '1' })
@@ -1554,6 +1561,10 @@ $codeStamp = Get-CodeStamp
 $seenStamp = $codeStamp
 $restart = $false
 
+# After Fix Docker access: the setup or start that needed it, once more.
+if ($Then -eq 'start') { [void](Start-Op 'start') }
+elseif ($Then -match '^setup\|(\d+\.\d+\.\d+)?$') { [void](Start-Op 'setup' $Matches[1]) }
+
 $script:exitAt = $null
 $lastHit = Get-Date
 $pending = $listener.GetContextAsync()
@@ -1570,6 +1581,15 @@ while ($listener.IsListening) {
     }
     Complete-Op
     if (-not $shared.Busy) {
+        # Fix Docker access worked: run the setup or start that needed it once more,
+        # or (no ACL possible) start again with the docker group (sg docker).
+        if ($shared.DockerResume) {
+            $shared.DockerResume = $false; $script:DockerStatusAt = [DateTime]::MinValue
+            $r = $shared.DockerRetry; $shared.DockerRetry = $null
+            if ($r -eq 'start') { [void](Start-Op 'start') }
+            elseif ($r -match '^setup\|(\d+\.\d+\.\d+)?$') { [void](Start-Op 'setup' $Matches[1]) }
+        }
+        if ($shared.DockerRestart) { $restart = $true; break }
         if ($ParentPid -and -not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { break }
         if ($script:exitAt -and (Get-Date) -gt $script:exitAt) { break }
         # No window has polled for 3 minutes (minimised windows still poll about once a minute).
@@ -1590,6 +1610,20 @@ if ($restart) {
     if ($OnLinuxHost) {
         # The same PowerShell 7 this server runs on (no hidden window to ask for).
         $argList = @($argList | Where-Object { $_ -notin '-WindowStyle', 'Hidden' })
-        Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $argList
+        if ($shared.DockerRestart -and (Get-Command sg -ErrorAction SilentlyContinue)) {
+            # Through sg, so the new server (and the docker commands it runs) has the
+            # docker group now instead of after the next sign-in. Then the job that
+            # stopped for lack of it (setup or start) runs again.
+            if ($shared.DockerRetry) { $argList += @('-Then', $shared.DockerRetry) }
+            $q = { param($s) "'" + "$s".Trim('"').Replace("'", "'\''") + "'" }
+            $cmd = 'exec ' + ((@((Get-Process -Id $PID).Path) + $argList) | ForEach-Object { & $q $_ }) -join ' '
+            # One by one: Start-Process joins its arguments and splits them again on spaces.
+            $psi = New-Object System.Diagnostics.ProcessStartInfo 'sg'
+            foreach ($a in @('docker', '-c', $cmd)) { $psi.ArgumentList.Add($a) }
+            $psi.UseShellExecute = $false
+            [void][System.Diagnostics.Process]::Start($psi)
+        } else {
+            Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $argList
+        }
     } else { Start-Process powershell -ArgumentList $argList }
 }

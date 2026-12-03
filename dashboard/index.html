@@ -778,7 +778,7 @@
     'new-site': n => `Creating ${n}`, backup: n => `Backing up ${n}`, delete: n => `Deleting ${n}`,
     clone: n => `Cloning ${String(n).split('|')[0]} to ${String(n).split('|')[1]}`,
     'db-clean': n => `Cleaning up ${String(n).split('|')[0]}`,
-    'fix-paths': () => 'Fixing paths',
+    'fix-paths': () => 'Fixing paths', 'docker-access': () => 'Waiting for your password',
     'mail-on': () => 'Turning mail catcher on', 'mail-off': () => 'Turning mail catcher off',
   };
 
@@ -940,7 +940,16 @@
       const fmt = l => new Intl.ListFormat('en', { type: 'conjunction' }).format(l);
       const missing = s.missing || [];
       const mail = s.mail || {};
-      if ((s.foreign || []).length)
+      const dk = s.docker;
+      if (dk && dk.problem === 'permission')
+        html = s.busy === 'docker-access'
+          ? `<div class="strip info" role="status">${ic('warn')}<span><b>Waiting for your passwordâ€¦</b> Your system asks for it in its own window. WPRack restarts by itself afterwards.</span></div>`
+          : `<div class="strip warn" role="alert">${ic('warn')}<span><b>Docker needs your permission.</b> This user isn't in the <code>docker</code> group yet. ${dk.canGrant
+              ? 'WPRack can add you: your system asks for your password once, and no sign-out is needed. Members of the docker group can run anything as root through Docker.'
+              : 'Run <code>sudo usermod -aG docker $USER</code> in a terminal, then sign out and back in.'}</span>${dk.canGrant ? `<span class="acts"><button class="btn sm primary" data-act="docker-access" ${s.busy ? 'disabled' : ''}>Fix Docker access</button></span>` : ''}</div>`;
+      else if (dk && dk.problem === 'other' && s.busy !== 'setup')
+        html = `<div class="strip warn" role="alert">${ic('warn')}<span><b>Docker isn't ready.</b> ${esc(dk.text)} ${esc((dk.hint || []).join(' '))}</span></div>`;
+      else if ((s.foreign || []).length)
         html = `<div class="strip" role="alert">${ic('warn')}<span><b>Another stack is running</b> from ${esc(fmt(s.foreign.map(f => `${f.root} (${fmt(f.parts)})`)))}. It uses the same ports, so stop it from its own window before starting this one.</span></div>`;
       else if (s.moved && s.busy !== 'fix-paths')
         html = `<div class="strip warn" role="alert">${ic('warn')}<span><b>This stack folder was moved</b> from <code>${esc(s.moved.from)}</code> to <code>${esc(s.moved.to)}</code>. Its settings still point at the old folder, so it can't start until the paths are fixed.</span><span class="acts"><button class="btn sm primary" data-act="fixpaths" ${s.busy ? 'disabled' : ''}>Fix paths</button></span></div>`;
@@ -1037,6 +1046,7 @@
     if (a === 'setup') return openSetup();
     if (a === 'start') return act('POST', '/api/stack/start');
     if (a === 'fixpaths') return askFixPaths();
+    if (a === 'docker-access') return act('POST', '/api/docker/access');
     if (a === 'stop') {
       const pref = state.settings?.stopBackup || s?.settings?.stopBackup || 'backup';
       if (pref === 'ask') return askStop();

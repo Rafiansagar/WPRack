@@ -307,3 +307,66 @@ function Write-DockerWrappers([string]$base, [string[]]$parts) {
     }
     & chmod +x @files
 }
+
+# ---- Docker access (Linux) -------------------------------------------------------
+# Docker answers only root and members of the docker group. Fix Docker access
+# asks for the password once, through the desktop's own dialog (pkexec), and
+#   - adds this user to the docker group (every session from the next sign-in)
+#   - lets this user use Docker's socket right away (an ACL, until Docker restarts)
+# so nobody has to sign out first. Without setfacl, the dashboard restarts
+# itself with the group instead (sg docker). Being in the group means being
+# able to run anything as root through Docker; the dashboard says so first.
+
+# What the status shows: $null when Docker is ready, else
+# @{ problem = 'permission'|'other'; text = <first line>; canGrant = <bool> }.
+# Read at most every 5 seconds (docker info takes a moment).
+$script:DockerStatus = $null
+$script:DockerStatusAt = [DateTime]::MinValue
+function Get-DockerStatus([switch]$Fresh) {
+    if (-not $Fresh -and ((Get-Date) - $script:DockerStatusAt).TotalSeconds -lt 5) { return $script:DockerStatus }
+    $p = @(Get-DockerProblem)
+    $script:DockerStatus = if (-not $p.Count) { $null } else {
+        $perm = $p[0] -match 'may not use it'
+        [ordered]@{
+            problem  = $(if ($perm) { 'permission' } else { 'other' })
+            text     = $p[0]
+            hint     = @($p | Select-Object -Skip 1)
+            canGrant = [bool]($perm -and (Get-Command pkexec -ErrorAction SilentlyContinue) -and ($env:DISPLAY -or $env:WAYLAND_DISPLAY))
+        }
+    }
+    $script:DockerStatusAt = Get-Date
+    return $script:DockerStatus
+}
+
+# Is the user in the docker group in /etc/group (this process may not have it yet)?
+function Test-DockerGroupMember([string]$user) {
+    $line = "$(& getent group docker 2>$null)".Trim()
+    if (-not $line) { return $false }
+    return (@($line.Split(':')[-1].Split(',') | ForEach-Object { $_.Trim() }) -contains $user)
+}
+
+# Adds this user to the docker group, asking for the password with pkexec.
+# Returns $true when the user is in the group afterwards.
+function Grant-DockerAccess {
+    $user = "$(& id -un)".Trim()
+    if (-not (Get-Command pkexec -ErrorAction SilentlyContinue)) {
+        Write-Log "No password dialog on this computer (pkexec). Run once in a terminal:  sudo usermod -aG docker $user  - then sign out and back in." 'err'
+        return $false
+    }
+    Write-Log "Asking for your password to add $user to the docker group..." ; Flush-UI
+    $script = 'getent group docker >/dev/null || groupadd docker; usermod -aG docker "$1" || exit 1; ' +
+              'for s in /var/run/docker.sock /run/docker.sock; do [ -S "$s" ] && command -v setfacl >/dev/null && setfacl -m "u:$1:rw" "$s"; done; exit 0'
+    $out = & pkexec /bin/sh -c $script sh $user 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ }
+    $code = $LASTEXITCODE
+    if (Test-DockerGroupMember $user) {
+        Write-Log "  $user is now in the docker group." 'ok'
+        return $true
+    }
+    switch ($code) {
+        126     { Write-Log 'Docker access not changed - the password dialog was closed.' 'warn' }
+        127     { Write-Log 'Docker access not changed - the password was not accepted.' 'err' }
+        default { Write-Log "Docker access not changed (exit $code). $(@($out) -join ' ')".Trim() 'err' }
+    }
+    Write-Log "  Or run once in a terminal:  sudo usermod -aG docker $user  - then sign out and back in." 'warn'
+    return $false
+}
