@@ -127,11 +127,15 @@ COPY --from=mailpit /mailpit /usr/local/bin/mailpit
     [IO.File]::WriteAllText((P 'docker\php\Dockerfile'), $dockerfile.Replace("`r`n", "`n"), (New-Object Text.UTF8Encoding $false))
     Step "Building PHP $PhpVersion with WordPress's extensions (a few minutes, once per PHP version)..."
     $tail = New-Object Collections.Generic.List[string]
-    & docker build --progress=plain -t $phpImg --build-arg "PHP_IMAGE=$(Expand-VersionUrl $V.php.image $PhpVersion)" --build-arg "MAILPIT_IMAGE=$mailImg" (P 'docker\php') 2>&1 | ForEach-Object {
+    # BuildKit needs the buildx plugin, which some distros package apart; the
+    # legacy builder (no --progress) builds this Dockerfile just the same.
+    & docker buildx version 2>&1 | Out-Null
+    $buildArgs = if ($LASTEXITCODE -eq 0) { @('--progress=plain') } else { $env:DOCKER_BUILDKIT = '0'; @() }
+    & docker build @buildArgs -t $phpImg --build-arg "PHP_IMAGE=$(Expand-VersionUrl $V.php.image $PhpVersion)" --build-arg "MAILPIT_IMAGE=$mailImg" (P 'docker\php') 2>&1 | ForEach-Object {
         $t = "$_".Trim()
         if (-not $t) { return }
         $tail.Add($t); if ($tail.Count -gt 12) { $tail.RemoveAt(0) }
-        $m = [regex]::Match($t, '^#\d+ \[(?:\S+ )?(\d+)/(\d+)\] (.+)$')
+        $m = [regex]::Match($t, '^(?:#\d+ \[(?:\S+ )?|Step )(\d+)/(\d+)(?:\] | : )(.+)$')
         if ($m.Success) { Write-Host ("[%] -1 Building PHP {0}: step {1} of {2}" -f $PhpVersion, $m.Groups[1].Value, $m.Groups[2].Value) }
     }
     if ($LASTEXITCODE -ne 0) { Remove-Item -LiteralPath $verFile -Force -ErrorAction SilentlyContinue; Fail "Building PHP $PhpVersion failed: $($tail -join ' | ')" }
