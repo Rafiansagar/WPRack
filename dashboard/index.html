@@ -550,6 +550,7 @@
   dialog label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 14px; }
   dialog input, dialog select { display: block; width: 100%; margin-top: 6px; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
   dialog select:disabled { opacity: .6; }
+  dialog label[hidden], dialog p[hidden] { display: none !important; }
   dialog .note { margin: -6px 0 14px; font-size: 13px; }
   dialog label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; cursor: pointer; }
   dialog label.check input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 2px 0 0; padding: 0; border-radius: 4px; accent-color: var(--action); }
@@ -563,6 +564,17 @@
   .clean-list label.check:last-child { border-bottom: 0; }
   .clean-list .n { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
   .clean-list select.pick { margin-left: 6px; padding: 2px 6px; height: auto; font-size: 12.5px; }
+  dialog label.check:has(input:disabled) { opacity: .55; cursor: default; }
+  dialog .inline { display: flex; gap: 8px; align-items: flex-end; margin-bottom: 14px; }
+  dialog .inline label { flex: 1; min-width: 0; margin: 0; }
+  dialog .inline .btn { flex: none; height: 36px; }
+  dialog .inline input { text-overflow: ellipsis; }
+  dialog details { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 14px; }
+  dialog summary { padding: 9px 12px; font-size: 13px; font-weight: 500; cursor: pointer; }
+  dialog details > div { padding: 2px 12px 4px; max-height: min(340px, 36vh); overflow: auto; border-top: 1px solid var(--line); }
+  dialog details label.check { margin: 8px 0; }
+  dialog details label.check > .n { flex: none; color: var(--muted); font-size: 13px; }
+  dialog details select.pick { display: inline-block; width: auto; height: 26px; margin: 0 0 0 6px; padding: 0 22px 0 8px; font-size: 12.5px; }
   dialog label.check .meta { display: block; margin-top: 2px; font-size: 12.5px; }
   dialog .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
   .parts { display: grid; grid-template-columns: 1fr auto auto; margin: 0 0 8px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13.5px; }
@@ -758,6 +770,73 @@
   </form>
 </dialog>
 
+<dialog id="restoreDlg">
+  <form method="dialog">
+    <h3>Restore <span class="restore-site"></span>'s database</h3>
+    <p>Replaces the site's database with a backup. Files aren't changed.</p>
+    <label>Backup<select name="file"></select></label>
+    <p class="note" id="restoreNote" hidden></p>
+    <label class="check"><input type="checkbox" name="backup"><span><b>Back up the current database before restoring</b></span></label>
+    <div class="foot">
+      <button class="btn quiet" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" value="ok" id="restoreOk" disabled>Restore</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="resetDlg">
+  <form method="dialog">
+    <h3>Reset <span class="reset-site"></span></h3>
+    <p id="resetState"></p>
+    <label class="check"><input type="checkbox" data-flag="full"><span><b>Reset the database</b><span class="meta">A fresh WordPress: posts, pages, users, settings and plugin tables are deleted. Files, the site title, its address and <span id="resetAdmin">the administrator's login</span> are kept.</span></span></label>
+    <label class="check"><input type="checkbox" data-flag="theme"><span><b>Activate the current theme again</b></span></label>
+    <label class="check"><input type="checkbox" data-flag="plugins"><span><b>Activate the current plugins again</b></span></label>
+    <label class="check"><input type="checkbox" data-flag="backup"><span><b>Back up the database first</b></span></label>
+    <details id="resetAdv"><summary>Advanced</summary><div>
+      <label class="check"><input type="checkbox" data-flag="transients"><span><b>Delete transients</b></span></label>
+      <label class="check"><input type="checkbox" data-flag="mods"><span><b>Delete theme options</b><span class="meta">What was set in the Customizer, for every theme.</span></span></label>
+      <label class="check"><input type="checkbox" data-flag="tables"><span><b>Custom tables</b><select class="pick" id="resetTables" aria-label="Empty or delete custom tables"><option value="tables-empty">Empty</option><option value="tables-drop">Delete</option></select></span><span class="n" data-n="tables"></span></label>
+      <label class="check"><input type="checkbox" data-flag="del-plugins"><span><b>Delete plugins</b></span><span class="n" data-n="plugins"></span></label>
+      <label class="check"><input type="checkbox" data-flag="del-themes"><span><b>Delete themes</b><span class="meta" id="resetKeep"></span></span><span class="n" data-n="themes"></span></label>
+      <label class="check"><input type="checkbox" data-flag="del-uploads"><span><b>Delete uploads</b></span><span class="n" data-n="uploads"></span></label>
+      <label class="check"><input type="checkbox" data-flag="recycle"><span><b>Move deleted files to a recycle folder</b><span class="meta">Into the site's recycle folder. Otherwise they are deleted for good.</span></span></label>
+    </div></details>
+    <label>Type <b class="reset-site"></b> to confirm<input name="confirm" autocomplete="off" spellcheck="false"></label>
+    <div class="foot">
+      <button class="btn quiet" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary danger" value="ok" id="resetOk" disabled>Reset site</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="exportDlg">
+  <form method="dialog">
+    <h3>Export <span class="export-site"></span></h3>
+    <p>Puts the site's files and database in one zip, in the stack's <code>exports</code> folder. Use <b>Import site</b> to make a site from it, on this PC or another.</p>
+    <p class="note" id="exportSize"></p>
+    <label class="check" id="exportNmRow"><input type="checkbox" name="nm"><span><b>Include node_modules</b><span class="meta">Left out by default: the site runs without them.</span></span></label>
+    <div class="foot">
+      <button class="btn quiet" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" value="ok">Export site</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="importDlg">
+  <form method="dialog">
+    <h3>Import site</h3>
+    <p>Makes a new site from a zip made with <b>Export site</b>, with its own name and port.</p>
+    <label id="importListRow">From the exports folder<select id="importList"></select></label>
+    <div class="inline"><label>Zip file<input name="path" autocomplete="off" spellcheck="false"></label><button type="button" class="btn" id="importBrowse">Browse…</button></div>
+    <label>New site name<input name="site" required pattern="[a-zA-Z0-9_\-]+" autocomplete="off" spellcheck="false" title="Letters, numbers, - or _"></label>
+    <p class="note" id="importNote"></p>
+    <div class="foot">
+      <button class="btn quiet" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" value="ok" id="importOk" disabled>Import site</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="delDlg">
   <form method="dialog">
     <h3>Delete <span class="del-name"></span>?</h3>
@@ -784,6 +863,8 @@
     setup: () => 'Setting up', reload: () => 'Reloading Nginx',
     'new-site': n => `Creating ${n}`, backup: n => `Backing up ${n}`, delete: n => `Deleting ${n}`,
     clone: n => `Cloning ${String(n).split('|')[0]} to ${String(n).split('|')[1]}`,
+    export: n => `Exporting ${String(n).split('|')[0]}`, import: n => `Importing ${String(n).split('|')[0]}`,
+    restore: n => `Restoring ${String(n).split('|')[0]}`, reset: n => `Resetting ${String(n).split('|')[0]}`,
     'db-clean': n => `Cleaning up ${String(n).split('|')[0]}`,
     'fix-paths': () => 'Fixing paths', 'auto-backup': () => 'Automatic backup',
     'mail-on': () => 'Turning mail catcher on', 'mail-off': () => 'Turning mail catcher off',
@@ -792,7 +873,7 @@
   // Enter in a dialog presses its main (blue) button, not the first one (Cancel).
   for (const form of $$('dialog form')) {
     form.addEventListener('keydown', e => {
-      if (e.key !== 'Enter' || e.isComposing || e.target.tagName === 'BUTTON') return;
+      if (e.key !== 'Enter' || e.isComposing || e.target.tagName === 'BUTTON' || e.target.tagName === 'SUMMARY') return;
       e.preventDefault();
       const main = form.querySelector('.btn.primary');
       if (main && !main.disabled) form.requestSubmit(main);
@@ -1056,6 +1137,7 @@
     if (a === 'mail-on') return act('POST', '/api/mail', { on: true });
     if (a === 'mail-toggle') return askMailToggle();
     if (a === 'newsite') return openNewSite();
+    if (a === 'import') return openImport();
     if (a === 'pma') return openUrl(localUrl(state.ports.pma));
     if (a === 'inbox') return openUrl(MAIL_URL);
     if (a === 'log') return toggleDrawer(true);
@@ -1168,6 +1250,119 @@
       });
     }, { once: true });
   }
+  const sizeText = n => n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1048576))} MB`;
+  // Restore: pick one of the site's database backups.
+  function askRestore(s) {
+    const d = $('#restoreDlg'), f = d.querySelector('form'), ok = $('#restoreOk'), note = $('#restoreNote');
+    f.reset(); f.file.innerHTML = ''; ok.disabled = true; note.hidden = true;
+    f.backup.disabled = s.db !== 'yes';
+    $$('.restore-site', d).forEach(el => { el.textContent = s.name; });
+    d.returnValue = ''; d.showModal();
+    call('GET', `/api/sites/${encodeURIComponent(s.name)}/backups`).then(r => {
+      if (!d.open) return;
+      f.file.innerHTML = r.backups.map(b => `<option value="${esc(b.file)}">${esc(new Date(b.time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))} (${esc(fmtSize(b.size))})</option>`).join('');
+      ok.disabled = !r.backups.length;
+      if (!r.backups.length) { note.hidden = false; note.textContent = 'This site has no backup yet.'; }
+    }).catch(e => { if (d.open) { note.hidden = false; note.textContent = e.message; } });
+    d.addEventListener('close', () => {
+      if (d.returnValue === 'ok') act('POST', `/api/sites/${encodeURIComponent(s.name)}/restore`, { file: f.file.value, backup: f.backup.checked });
+    }, { once: true });
+  }
+  // Reset site: a fresh database with the theme and plugins active again; more under Advanced.
+  function askReset(name) {
+    const d = $('#resetDlg'), f = d.querySelector('form'), ok = $('#resetOk'), note = $('#resetState');
+    const box = k => $(`[data-flag="${k}"]`, d);
+    f.reset(); $('#resetAdv').open = false; note.hidden = true;
+    for (const k of ['full', 'theme', 'plugins']) box(k).checked = true;
+    $$('.reset-site', d).forEach(el => { el.textContent = name; });
+    $$('[data-n]', d).forEach(el => { el.textContent = ''; });
+    $('#resetKeep').textContent = ''; $('#resetAdmin').textContent = "the administrator's login";
+    let info = null;
+    const on = k => box(k).checked && !box(k).disabled;
+    const sync = () => {
+      const full = box('full').checked;
+      // A full reset already covers these; deleted ones can't be activated again.
+      for (const k of ['transients', 'mods', 'tables']) box(k).disabled = full;
+      $('#resetTables').disabled = full;
+      box('theme').disabled = !full || box('del-themes').checked;
+      box('plugins').disabled = !full || box('del-plugins').checked;
+      box('recycle').disabled = !['del-plugins', 'del-themes', 'del-uploads'].some(k => box(k).checked);
+      ok.disabled = !info || f.confirm.value !== name || !['full', 'transients', 'mods', 'tables', 'del-plugins', 'del-themes', 'del-uploads'].some(on);
+    };
+    f.oninput = f.onchange = sync; sync();
+    d.returnValue = ''; d.showModal();
+    call('GET', `/api/sites/${encodeURIComponent(name)}/reset-info`).then(x => {
+      if (!d.open) return;
+      info = x;
+      for (const k of ['plugins', 'themes', 'uploads']) $(`[data-n="${k}"]`, d).textContent = x[k];
+      $('[data-n="tables"]', d).textContent = x.tables.length;
+      if (x.admin) $('#resetAdmin').textContent = `${x.admin}'s login`;
+      $('#resetKeep').textContent = x.keep.length ? `Except ${[...new Set(x.keep)].join(' and ')}: a site needs one.` : '';
+      sync();
+    }).catch(e => { if (d.open) { note.hidden = false; note.textContent = e.message; } });
+    d.addEventListener('close', () => {
+      if (d.returnValue !== 'ok') return;
+      const flags = ['full', 'theme', 'plugins', 'backup', 'transients', 'mods', 'del-plugins', 'del-themes', 'del-uploads', 'recycle'].filter(on);
+      if (on('tables')) flags.push($('#resetTables').value);
+      act('POST', `/api/sites/${encodeURIComponent(name)}/reset`, { confirm: f.confirm.value, flags });
+    }, { once: true });
+  }
+  function askExport(name) {
+    const d = $('#exportDlg'), f = d.querySelector('form'), size = $('#exportSize');
+    f.reset(); size.textContent = 'Measuring the site…'; $('#exportNmRow').hidden = true;
+    $$('.export-site', d).forEach(el => { el.textContent = name; });
+    const poll = () => call('GET', `/api/sites/${encodeURIComponent(name)}/clone-info`).then(x => {
+      if (!d.open) return;
+      $('#exportNmRow').hidden = !(x.nodeModulesFolders > 0);
+      if (x.pending) { size.textContent = 'Measuring the site… You can export without waiting.'; setTimeout(poll, 1000); return; }
+      size.textContent = `${sizeText(x.files)} of files and a ${sizeText(x.db)} database, before zipping. ${sizeText(x.free)} free on this drive.`;
+    }).catch(e => { if (d.open) size.textContent = e.message; });
+    d.returnValue = ''; d.showModal(); poll();
+    d.addEventListener('close', () => {
+      if (d.returnValue === 'ok') act('POST', `/api/sites/${encodeURIComponent(name)}/export`, { nodeModules: f.nm.checked });
+    }, { once: true });
+  }
+  // Import: a zip from the exports folder or anywhere else becomes a new site.
+  function openImport() {
+    const d = $('#importDlg'), f = d.querySelector('form'), ok = $('#importOk'), note = $('#importNote'), list = $('#importList');
+    f.reset(); note.textContent = ''; ok.disabled = true; $('#importListRow').hidden = true;
+    let seq = 0, suggested = '';
+    const inspect = async () => {
+      const n = ++seq, path = f.path.value.trim();
+      ok.disabled = true; note.textContent = path ? 'Reading the zip…' : '';
+      list.value = path;
+      if (!path) return;
+      try {
+        const x = await call('POST', '/api/import/inspect', { path });
+        if (n !== seq || !d.open) return;
+        if (!f.site.value || f.site.value === suggested) f.site.value = x.suggested;
+        suggested = x.suggested;
+        const room = x.files + 3 * x.db + 524288000 <= x.free;
+        note.textContent = `${x.name}, exported ${new Date(x.exported).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. ${sizeText(x.files)} of files and a ${sizeText(x.db)} database; ${sizeText(x.free)} free on this drive.${room ? '' : ' That is not enough room.'}`;
+        ok.disabled = !room;
+      } catch (e) { if (n === seq && d.open) note.textContent = e.message; }
+    };
+    list.onchange = () => { f.path.value = list.value; inspect(); };
+    f.path.oninput = () => { ok.disabled = true; seq++; };
+    f.path.onchange = inspect;
+    const wait = async () => {
+      if (!d.open) return;
+      const r = await call('GET', '/api/import/browse').catch(() => ({ path: '' }));
+      if (r.pending) return setTimeout(wait, 500);
+      if (r.path && d.open) { f.path.value = r.path; inspect(); }
+    };
+    $('#importBrowse').onclick = () => call('POST', '/api/import/browse').then(wait).catch(e => { note.textContent = e.message; });
+    d.returnValue = ''; d.showModal();
+    call('GET', '/api/import').then(r => {
+      if (!d.open || !r.zips.length) return;
+      $('#importListRow').hidden = false;
+      list.innerHTML = r.zips.map(z => `<option value="${esc(z.path)}">${esc(z.file)} (${esc(fmtSize(z.size))})</option>`).join('');
+      if (!f.path.value) { f.path.value = r.zips[0].path; inspect(); } else list.value = f.path.value;
+    }).catch(() => { });
+    d.addEventListener('close', () => {
+      if (d.returnValue === 'ok') act('POST', '/api/import', { path: f.path.value.trim(), name: f.site.value.trim() });
+    }, { once: true });
+  }
   // One-click WP admin: the server writes a one-time code (60 s, single use) and answers
   // the site's own address with it; the site's admin-login.php logs in and opens wp-admin.
   async function openAdmin(s, user = '') {
@@ -1221,6 +1416,9 @@
     if (a === 'delete') return askDelete(s.name);
     if (a === 'clone') return askClone(s.name);
     if (a === 'dbclean') return askDbClean(s.name);
+    if (a === 'restore') return askRestore(s);
+    if (a === 'reset') return askReset(s.name);
+    if (a === 'export') return askExport(s.name);
     if (a === 'pma') return openUrl(`${localUrl(state.ports.pma)}/index.php?route=/database/structure&db=${encodeURIComponent(s.name)}`);
     if (a === 'more') return openMenu(btn, siteMenuItems(s), x => siteAction(x, s));
   }
@@ -1228,13 +1426,16 @@
     const b = !!busy();
     return [
       ['backup', 'Back up database', 'backup', b || s.db !== 'yes'],
+      ['restore', 'Restore database…', 'reload', b || !svcs().mysql],
       ['dir', 'Open folder', 'folder', false],
       ...(state.vscode ? [['code', 'Open in VS Code', 'code', false]] : []),
       ['pma', 'Open in phpMyAdmin', 'db', !svcs().nginx || s.db !== 'yes'],
       ...((state.settings || st()?.settings)?.adminLogin !== false ? [['loginas', 'Log in as…', 'wp', !svcs().nginx || s.db !== 'yes']] : []),
       ['clone', 'Clone site…', 'copy', b || s.db !== 'yes'],
+      ['export', 'Export site…', 'dl', b || s.db !== 'yes'],
       ['dbclean', 'Clean up database…', 'db', b || s.db !== 'yes'],
       null,
+      ['reset', 'Reset site…', 'reload', b || s.db !== 'yes', 'danger'],
       ['delete', 'Delete site…', 'trash', b, 'danger'],
     ];
   }
@@ -1310,10 +1511,10 @@
   }
   function pendingRowHtml() {
     const s = st();
-    if ((s?.busy !== 'new-site' && s?.busy !== 'clone') || !s.task) return '';
+    if (!['new-site', 'clone', 'import'].includes(s?.busy) || !s.task) return '';
     const p = s.progress || { pct: -1, text: 'Working…' };
     const [from, to] = String(s.task).split('|');
-    const nm = s.busy === 'clone' ? to : s.task, what = s.busy === 'clone' ? `Cloning from ${from}` : 'Creating site';
+    const nm = s.busy === 'clone' ? to : from, what = s.busy === 'clone' ? `Cloning from ${from}` : s.busy === 'import' ? 'Importing site' : 'Creating site';
     return `<div class="srow pending"><span class="dot" aria-hidden="true"></span><span class="nm"><b style="font-size:14.5px">${esc(nm)}</b><small>${esc(what)}</small></span><span></span>
       <span class="prog"><span class="bar ${p.pct < 0 ? 'indeterminate' : ''}"><i style="${p.pct < 0 ? '' : `width:${Math.min(p.pct, 100)}%`}"></i></span><span>${esc(p.text)}</span></span></div>`;
   }
@@ -1351,6 +1552,7 @@
         html: `<div class="phead"><h2>Sites<span class="n" id="siteCount"></span></h2><span class="push">
           <div class="search" role="search">${ic('search', 15)}<input type="search" id="siteSearch" placeholder="Search sites" aria-label="Search sites by name or port" autocomplete="off" spellcheck="false" value="${esc(state.search)}"><kbd aria-hidden="true">/</kbd></div>
           <button class="btn quiet" data-act="pma" ${svcs().nginx ? '' : 'disabled title="Start the stack first"'}>phpMyAdmin</button>
+          <button class="btn" data-act="import" ${busy() || !svcs().mysql ? 'disabled' : ''}>Import site</button>
           <button class="btn primary" data-act="newsite" ${busy() || !svcs().mysql ? 'disabled title="' + (busy() ? 'Wait for the current job to finish' : 'Start the stack first') + '"' : ''}>${ic('plus', 15)}New site</button></span></div>
           <div class="card sites" id="siteList"></div>`,
         after() {
@@ -1366,8 +1568,7 @@
         // Live parts refresh without rebuilding the search box.
         refresh() {
           renderSiteList();
-          const nb = $('[data-act="newsite"]', $('#pageInner'));
-          if (nb) { nb.disabled = !!busy() || !svcs().mysql; nb.title = nb.disabled ? (busy() ? 'Wait for the current job to finish' : 'Start the stack first') : ''; }
+          for (const nb of $$('.phead [data-act="newsite"], .phead [data-act="import"]', $('#pageInner'))) { nb.disabled = !!busy() || !svcs().mysql; nb.title = nb.disabled ? (busy() ? 'Wait for the current job to finish' : 'Start the stack first') : ''; }
           const pb = $('[data-act="pma"]', $('#pageInner'));
           if (pb) pb.disabled = !svcs().nginx;
         },
@@ -1399,6 +1600,7 @@
                <p class="meta">${esc(plural(bk.count, 'backup'))}, ${esc(fmtSize(bk.total))} in <code>sites\\${esc(name)}\\sql</code>. ${(state.settings?.stopBackup || 'backup') === 'none' ? 'Backups when the stack stops are off in Settings.' : 'A new one is made each time the stack stops.'}</p>`
             : `<div class="big"><b>No backup yet</b></div><p class="meta">Backups go to <code>sites\\${esc(name)}\\sql</code>.</p>`}
           <div class="btns"><button class="btn sm" data-a="backup" ${bkWhy ? `disabled title="${esc(bkWhy)}"` : ''}>${ic('backup', 14)}${busyBk ? 'Backing up…' : 'Back up now'}</button>
+            <button class="btn sm" data-a="restore" ${busy() || !svcs().mysql || !bk?.count ? 'disabled' : ''}>${ic('reload', 14)}Restore…</button>
             <button class="btn sm quiet" data-a="sql" ${bk?.count ? '' : 'disabled'}>${ic('folder', 14)}Open folder</button>
             ${bkWhy && !busy() ? `<span class="why">${esc(bkWhy)}</span>` : ''}</div></div>`;
         // Debugging and logs
@@ -2353,6 +2555,7 @@
       ...sites.map(s => ['Sites', `${s.name}: WP admin`, 'wp', () => siteAction('admin', s), '', `${s.name} ${s.port} admin`, !up]),
       ...(state.sites || []).map(s => ['Sites', `${s.name}: details`, 'sites', () => { location.hash = `#site/${encodeURIComponent(s.name)}`; }, '', `${s.name} ${s.port || ''}`]),
       ['Actions', 'New site', 'plus', () => doAction('newsite'), '', 'create add', b || !svcs().mysql],
+      ['Actions', 'Import site', 'up', () => doAction('import'), '', 'zip export', b || !svcs().mysql],
       ...(st()?.setup ? [allUp() ? ['Actions', 'Stop stack', 'stop', () => doAction('stop'), '', '', b] : ['Actions', 'Start stack', 'play', () => doAction('start'), '', '', b || (st().foreign || []).length]] : [['Actions', 'Set up the stack', 'dl', () => doAction('setup')]]),
       ['Actions', 'Reload Nginx', 'reload', () => doAction('reload'), '', '', b || !up],
       ['Actions', 'Open phpMyAdmin', 'db', () => doAction('pma'), '', 'database', !up],

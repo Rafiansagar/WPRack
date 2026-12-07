@@ -18,6 +18,10 @@ switch ($Action) {
     'auto-backup'   { Invoke-AutoBackup $Arg }
     'delete'        { Invoke-DeleteSite $Arg }
     'clone'         { Invoke-CloneSite $Arg }
+    'export'        { Invoke-ExportSite $Arg }
+    'import'        { Invoke-ImportSite $Arg }
+    'restore'       { Invoke-RestoreBackup $Arg }
+    'reset'         { Invoke-ResetSite $Arg }
     'db-clean'      { Invoke-DbClean $Arg }
     'fix-paths'     { Invoke-FixPaths $Arg }
     'mail-on'       { Set-MailCatcher $true }

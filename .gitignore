@@ -16,6 +16,9 @@ sites/
 # Logs
 logs/
 
+# Sites exported as a zip
+/exports/
+
 # Generated configs (per-site vhosts written by setup/new-site)
 config/nginx/
 

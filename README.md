@@ -116,6 +116,9 @@ The tray icon starts and stops the stack, opens phpMyAdmin and the inbox, and sh
   - A backup always runs first, into `sites\<site>\sql\`, and nothing is cleaned if it fails.
   - Only WordPress's own leftovers are touched: plugin tables, settings, users and unexpired transients never are. Each item is all or nothing, and an optimized table is swapped in only when its rebuild is complete.
 - **Backups:** databases are backed up when you stop the stack (or ask each time, set in **Settings**), and on demand per site. They go to `sites\<site>\sql\`, keeping the latest 5 of each site (2 to 100, set in **Settings > Stack**).
+- **Restore database** (Backups card or **⋯** menu) puts one of a site's backups back, and can back up the current database first. The backup is loaded completely before it takes the site's place, so a broken one changes nothing.
+- **Reset site** (**⋯** menu) gives a site a fresh WordPress database, with its title, address, first administrator and files kept, and the current theme and plugins activated again. **Advanced** can delete only transients, theme options or custom tables, and plugins, themes or uploads, for good or into the site's `recycle` folder. Multisite isn't supported.
+- **Export site** (**⋯** menu) puts a site's files and database in one zip in the `exports` folder. **Import site**, next to **New site**, makes a new site from that zip with its own name and port, on this PC or another, its addresses updated as Clone does. It never overwrites a site.
 - **Automatic backup** (**Settings > Stack**, off at first) backs up your sites every few hours, daily or weekly at a set time. It runs while WPRack is open (the tray is enough) and the stack is running, never starts the stack itself, and makes up for missed times with one backup a couple of minutes after the stack next starts.
 
 ### Mail catcher
@@ -335,6 +338,8 @@ localhost-wp/
 │  ├─ cp-core.ps1             Utilities, status checks
 │  ├─ cp-stack.ps1            Start, stop, reload, PHP & MySQL settings
 │  ├─ cp-sites.ps1            New site, backup, delete
+│  ├─ cp-reset.ps1            Restore database, Reset site
+│  ├─ cp-transfer.ps1         Export site, Import site
 │  ├─ cp-paths.ps1            Fix paths after the stack folder is renamed or moved
 │  ├─ control-panel.ps1       Old WinForms GUI (no longer launched)
 │  ├─ php/
@@ -346,6 +351,7 @@ localhost-wp/
 │  │  ├─ ini-values.php       Reads php.ini's values for the settings page
 │  │  ├─ clone-db.php         Copies a site's database table by table, as files
 │  │  ├─ db-clean.php         Counts, cleans and optimizes a site's database (Clean up, Clone)
+│  │  ├─ site-reset.php       The database side of Restore, Import and Reset site
 │  │  └─ clone-replace.php    Changes a cloned site's addresses, serialized data kept intact
 │  └─ helper/
 │     ├─ setup.ps1            First-time setup

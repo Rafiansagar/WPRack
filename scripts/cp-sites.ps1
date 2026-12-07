@@ -334,7 +334,7 @@ function Set-JobProgress([string]$text, [int]$pct = -1) {
 
 # Runs a program hidden, pumping the UI while it works; $tick runs about once a
 # second (to report progress). Returns its exit code.
-function Wait-Program([string]$file, [string]$arguments, [scriptblock]$tick, [string]$stdoutFile, [string]$stderrFile) {
+function Wait-Program([string]$file, [string]$arguments, [scriptblock]$tick, [string]$stdoutFile, [string]$stderrFile, [int]$maxSeconds = 0) {
     $a = @{ FilePath = $file; ArgumentList = $arguments; WindowStyle = 'Hidden'; PassThru = $true }
     if ($stdoutFile) { $a.RedirectStandardOutput = $stdoutFile }
     if ($stderrFile) { $a.RedirectStandardError = $stderrFile }
@@ -343,7 +343,9 @@ function Wait-Program([string]$file, [string]$arguments, [scriptblock]$tick, [st
     # otherwise reports $null for it, which read as a failure.
     $null = $proc.Handle
     $last = [DateTime]::MinValue
+    $began = Get-Date
     while (-not $proc.HasExited) {
+        if ($maxSeconds -and ((Get-Date) - $began).TotalSeconds -gt $maxSeconds) { try { $proc.Kill() } catch { }; return -9 }
         [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 200
         if ($tick -and ((Get-Date) - $last).TotalMilliseconds -ge 1000) { $last = Get-Date; try { & $tick } catch { } }
     }
@@ -357,6 +359,54 @@ function Read-SharedText([string]$path) {
         $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
         try { return (New-Object IO.StreamReader $fs).ReadToEnd() } finally { $fs.Dispose() }
     } catch { return '' }
+}
+
+# A copied or imported site's database: its addresses (host:old port -> host:new port)
+# and the folder paths in it, serialized data kept intact. $hosts maps each host name
+# to the one it becomes; the host in the site's own address is added to it.
+# Returns @{ tables; rows; skipped }, throws when it fails.
+function Update-CopiedAddresses([string]$dst, [string]$prefix, [string]$oldBase, [string]$src, [string]$oldPort, [string]$newPort, $hosts) {
+    foreach ($u in (& $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -N -e "SELECT option_value FROM ``$dst``.``$($prefix)options`` WHERE option_name IN ('siteurl', 'home')" 2>$null)) {
+        $h = [regex]::Match("$u", '^https?://([^/:]+)').Groups[1].Value
+        if ($h -and -not $hosts.Contains($h)) { $hosts[$h] = $h }
+    }
+    $pairs = New-Object Collections.Generic.List[object]
+    foreach ($h in @($hosts.Keys)) {
+        $to = $hosts[$h]
+        $pairs.Add(@("//$h`:$oldPort", "//$to`:$newPort"))
+        $pairs.Add(@("\/\/$h`:$oldPort", "\/\/$to`:$newPort"))
+        $pairs.Add(@("%2F%2F$h%3A$oldPort", "%2F%2F$to%3A$newPort"))
+    }
+    $back = "$oldBase\sites\$src\".Replace('/', '\'); $backNew = "$($script:BASE)\sites\$dst\"
+    $fwd  = $back.Replace('\', '/');    $fwdNew = $backNew.Replace('\', '/')
+    $pairs.Add(@($back.Replace('\', '\\'), $backNew.Replace('\', '\\')))
+    $pairs.Add(@($back, $backNew))
+    $pairs.Add(@($fwd.Replace('/', '\/'), $fwdNew.Replace('/', '\/')))
+    $pairs.Add(@($fwd, $fwdNew))
+    $todo = @($pairs | Where-Object { $_[0] -cne $_[1] })
+    if (-not $todo.Count) { return @{ tables = 0; rows = 0; skipped = @() } }   # imported under its old name and port
+    $json = '[' + (($todo | ForEach-Object { '[' + (ConvertTo-Json -InputObject "$($_[0])" -Compress) + ',' + (ConvertTo-Json -InputObject "$($_[1])" -Compress) + ']' }) -join ',') + ']'
+    $pairsFile = Join-Path $script:SitesDir "$dst\_clone-pairs.json"
+    [IO.File]::WriteAllText($pairsFile, $json, (New-Object Text.UTF8Encoding $false))
+    $php = Join-Path $script:BASE 'php\php.exe'
+    $ini = Join-Path $script:BASE 'php\php.ini'
+    # The script reports "progress <done> <of> <table>" on stderr as it goes.
+    $phpOut = Join-Path $env:TEMP "localhost-wp-clone-$dst.out"
+    $phpErr = Join-Path $env:TEMP "localhost-wp-clone-$dst.err"
+    $phpArgs = "-c `"$ini`" -f `"$(Join-Path $script:ScriptsDir 'php\clone-replace.php')`" 3307 $dst `"$pairsFile`""
+    $phpExit = Wait-Program $php $phpArgs {
+        $pm = [regex]::Matches((Read-SharedText $phpErr), '(?m)^progress (\d+) (\d+) (\S+)')
+        if ($pm.Count) {
+            $g = $pm[$pm.Count - 1].Groups
+            Set-JobProgress "Updating addresses: $($g[3].Value), table $([int]$g[1].Value + 1) of $($g[2].Value)" ([int](100 * [int]$g[1].Value / [math]::Max(1, [int]$g[2].Value)))
+        }
+    } $phpOut $phpErr
+    $out = @((Read-SharedText $phpOut) -split "`r?`n") + @((Read-SharedText $phpErr) -split "`r?`n" | Where-Object { $_ -and $_ -notmatch '^progress ' })
+    Remove-Item -LiteralPath $pairsFile, $phpOut, $phpErr -Force -ErrorAction SilentlyContinue
+    $res = $null
+    foreach ($l in @($out)) { if ("$l" -match '^\{"tables"') { $res = "$l" | ConvertFrom-Json } }
+    if ($phpExit -ne 0 -or -not $res) { throw "updating the addresses failed: $(("$out" -replace '\s+', ' ').Trim())" }
+    return $res
 }
 
 # $arg: "<source>|<new name>|<1 to copy node_modules>|<1 to clean up the copy's database>"
@@ -469,48 +519,12 @@ function Invoke-CloneSite([string]$arg) {
         # 5) addresses and folder paths in the new database, serialized data kept intact
         Set-JobProgress 'Updating addresses' 0
         Write-Log "  Changing addresses from port $srcPort to $port..." ; Flush-UI
-        $hosts = New-Object Collections.Generic.List[string]
-        foreach ($h in @('localhost', '127.0.0.1', (Get-LocalIp))) { if (-not $hosts.Contains($h)) { $hosts.Add($h) } }
+        $hosts = [ordered]@{}
+        foreach ($h in @('localhost', '127.0.0.1', (Get-LocalIp))) { if ($h) { $hosts["$h"] = "$h" } }
         $prefix = 'wp_'
         $m = [regex]::Match($txt, '\$table_prefix\s*=\s*[''"]([A-Za-z0-9_]+)[''"]')
         if ($m.Success) { $prefix = $m.Groups[1].Value }
-        foreach ($u in (& $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -N -e "SELECT option_value FROM ``$dst``.``$($prefix)options`` WHERE option_name IN ('siteurl', 'home')" 2>$null)) {
-            $h = [regex]::Match("$u", '^https?://([^/:]+)').Groups[1].Value
-            if ($h -and -not $hosts.Contains($h)) { $hosts.Add($h) }
-        }
-        $pairs = New-Object Collections.Generic.List[object]
-        foreach ($h in $hosts) {
-            $pairs.Add(@("//$h`:$srcPort", "//$h`:$port"))
-            $pairs.Add(@("\/\/$h`:$srcPort", "\/\/$h`:$port"))
-            $pairs.Add(@("%2F%2F$h%3A$srcPort", "%2F%2F$h%3A$port"))
-        }
-        $back = "$($script:BASE)\sites\$src\"; $backNew = "$($script:BASE)\sites\$dst\"
-        $fwd  = $back.Replace('\', '/');    $fwdNew = $backNew.Replace('\', '/')
-        $pairs.Add(@($back.Replace('\', '\\'), $backNew.Replace('\', '\\')))
-        $pairs.Add(@($back, $backNew))
-        $pairs.Add(@($fwd.Replace('/', '\/'), $fwdNew.Replace('/', '\/')))
-        $pairs.Add(@($fwd, $fwdNew))
-        $json = '[' + (($pairs | ForEach-Object { '[' + (ConvertTo-Json -InputObject "$($_[0])" -Compress) + ',' + (ConvertTo-Json -InputObject "$($_[1])" -Compress) + ']' }) -join ',') + ']'
-        $pairsFile = Join-Path $dstDir '_clone-pairs.json'
-        [IO.File]::WriteAllText($pairsFile, $json, (New-Object Text.UTF8Encoding $false))
-        $php = Join-Path $script:BASE 'php\php.exe'
-        $ini = Join-Path $script:BASE 'php\php.ini'
-        # The script reports "progress <done> <of> <table>" on stderr as it goes.
-        $phpOut = Join-Path $env:TEMP "localhost-wp-clone-$dst.out"
-        $phpErr = Join-Path $env:TEMP "localhost-wp-clone-$dst.err"
-        $phpArgs = "-c `"$ini`" -f `"$(Join-Path $script:ScriptsDir 'php\clone-replace.php')`" 3307 $dst `"$pairsFile`""
-        $phpExit = Wait-Program $php $phpArgs {
-            $pm = [regex]::Matches((Read-SharedText $phpErr), '(?m)^progress (\d+) (\d+) (\S+)')
-            if ($pm.Count) {
-                $g = $pm[$pm.Count - 1].Groups
-                Set-JobProgress "Updating addresses: $($g[3].Value), table $([int]$g[1].Value + 1) of $($g[2].Value)" ([int](100 * [int]$g[1].Value / [math]::Max(1, [int]$g[2].Value)))
-            }
-        } $phpOut $phpErr
-        $out = @((Read-SharedText $phpOut) -split "`r?`n") + @((Read-SharedText $phpErr) -split "`r?`n" | Where-Object { $_ -and $_ -notmatch '^progress ' })
-        Remove-Item -LiteralPath $pairsFile, $phpOut, $phpErr -Force -ErrorAction SilentlyContinue
-        $res = $null
-        foreach ($l in @($out)) { if ("$l" -match '^\{"tables"') { $res = "$l" | ConvertFrom-Json } }
-        if ($phpExit -ne 0 -or -not $res) { throw "updating the addresses failed: $(("$out" -replace '\s+', ' ').Trim())" }
+        $res = Update-CopiedAddresses $dst $prefix $script:BASE $src "$srcPort" "$port" $hosts
         Write-Log "  Addresses updated in $($res.rows) rows." ; Flush-UI
         if (@($res.skipped).Count) { Write-Log "  Not searched (no primary key): $(@($res.skipped) -join ', ')." 'warn' }
         if ($clean) {

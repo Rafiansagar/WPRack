@@ -445,6 +445,8 @@ function notify(title, content, level, onClick, opts = {}) {
 const DONE = { start: () => 'Start stack', stop: () => 'Stop stack', 'stop-nobackup': () => 'Stop stack', reload: () => 'Reload Nginx',
   setup: () => 'Setup', 'new-site': n => `New site: ${n}`, backup: n => `Backup: ${n}`, delete: n => `Delete site: ${n}`,
   clone: n => `Clone site: ${String(n).split('|')[1] || n}`,
+  export: n => `Export site: ${String(n).split('|')[0]}`, import: n => `Import site: ${String(n).split('|')[0]}`,
+  restore: n => `Restore: ${String(n).split('|')[0]}`, reset: n => `Reset site: ${String(n).split('|')[0]}`,
   'auto-backup': () => 'Automatic backup',
   'db-clean': n => `Clean up database: ${String(n).split('|')[0]}`,
   'fix-paths': () => 'Fix paths',
@@ -667,7 +669,7 @@ async function checkUpdate() {
 
 // ---- tray ------------------------------------------------------------------
 const LABEL = { start: 'Starting stack', stop: 'Stopping stack', 'stop-nobackup': 'Stopping stack', reload: 'Reloading Nginx',
-  setup: 'Running setup', 'new-site': 'Creating site', backup: 'Backing up', 'auto-backup': 'Automatic backup', delete: 'Deleting site', clone: 'Cloning site', 'db-clean': 'Cleaning up database', 'fix-paths': 'Fixing paths',
+  setup: 'Running setup', 'new-site': 'Creating site', backup: 'Backing up', 'auto-backup': 'Automatic backup', delete: 'Deleting site', clone: 'Cloning site', export: 'Exporting site', import: 'Importing site', restore: 'Restoring database', reset: 'Resetting site', 'db-clean': 'Cleaning up database', 'fix-paths': 'Fixing paths',
   'mail-on': 'Turning mail catcher on', 'mail-off': 'Turning mail catcher off' };
 
 function statusText(st) {

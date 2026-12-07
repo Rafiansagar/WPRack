@@ -1053,6 +1053,8 @@ function Read-Body($req) {
     return $null
 }
 
+function Format-Sentence([string]$s) { if ($s) { $s.Substring(0, 1).ToUpper() + $s.Substring(1) } }
+
 function Send-Started($ctx, [string]$action, [string]$arg = '') {
     if ($action -notin 'fix-paths', 'stop', 'stop-nobackup' -and (Get-PathMismatch)) {
         Send-Error $ctx 409 'This stack folder was moved. Fix paths first.'
@@ -1441,6 +1443,80 @@ function Handle-Request($ctx) {
             if ($dst -notmatch '^[a-zA-Z0-9_-]+$') { Send-Error $ctx 400 'Use letters, numbers, - or _ in the site name.'; return }
             if (-not (Test-CloneNameFree $dst @(Get-DbList))) { Send-Error $ctx 400 "'$dst' is already taken by a folder, site or database. Choose another name."; return }
             Send-Started $ctx 'clone' "$src|$dst|$(if ($b.nodeModules -eq $true) { '1' } else { '0' })|$(if ($b.clean -eq $false) { '0' } else { '1' })"
+            return
+        }
+        # Export: the site as one zip in the exports folder. { nodeModules }
+        '^POST /api/sites/([^/]+)/export$' {
+            $name = [uri]::UnescapeDataString($Matches[1])
+            if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
+            Send-Started $ctx 'export' "$name|$(if ((Read-Body $req).nodeModules -eq $true) { '1' } else { '0' })"
+            return
+        }
+        # Import dialog: the zips in the exports folder; what is in one; Windows' file dialog.
+        '^GET /api/import$' { Send-Json $ctx @{ zips = @(Get-ExportZips) }; return }
+        '^POST /api/import/inspect$' {
+            try { Send-Json $ctx (Get-ImportInfo "$((Read-Body $req).path)".Trim().Trim('"')) } catch { Send-Error $ctx 400 (Format-Sentence $_.Exception.Message) }
+            return
+        }
+        '^POST /api/import/browse$' {
+            if (-not $script:picker -or $script:picker.HasExited) {
+                $script:pickFile = Join-Path $env:TEMP "localhost-wp-pick-$PID.txt"
+                Remove-Item -LiteralPath $script:pickFile -Force -ErrorAction SilentlyContinue
+                $script:picker = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList "-NoProfile -STA -ExecutionPolicy Bypass -File `"$(Join-Path $script:HelperDir 'pick-zip.ps1')`" -Out `"$($script:pickFile)`" -Folder `"$(Join-Path $script:BASE 'exports')`""
+            }
+            Send-Json $ctx @{ ok = $true }
+            return
+        }
+        '^GET /api/import/browse$' {
+            if ($script:picker -and -not $script:picker.HasExited) { Send-Json $ctx @{ pending = $true }; return }
+            $picked = ''
+            try { $picked = [IO.File]::ReadAllText($script:pickFile) } catch { }
+            Send-Json $ctx @{ pending = $false; path = $picked }
+            return
+        }
+        # { path, name } makes a new site from the zip; Invoke-ImportSite re-checks everything.
+        '^POST /api/import$' {
+            $b = Read-Body $req
+            $dst = "$($b.name)".Trim()
+            if ($dst -notmatch '^[a-zA-Z0-9_-]+$') { Send-Error $ctx 400 'Use letters, numbers, - or _ in the site name.'; return }
+            $zip = "$($b.path)".Trim().Trim('"')
+            try { [void](Read-SiteZip $zip) } catch { Send-Error $ctx 400 (Format-Sentence $_.Exception.Message); return }
+            if (-not (Test-CloneNameFree $dst @(Get-DbList))) { Send-Error $ctx 400 "'$dst' is already taken by a folder, site or database. Choose another name."; return }
+            Send-Started $ctx 'import' "$dst|$zip"
+            return
+        }
+        '^GET /api/sites/([^/]+)/backups$' {
+            $name = [uri]::UnescapeDataString($Matches[1])
+            if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
+            Send-Json $ctx @{ backups = @(Get-SiteBackups $name) }
+            return
+        }
+        # { file, backup } puts a database backup back.
+        '^POST /api/sites/([^/]+)/restore$' {
+            $name = [uri]::UnescapeDataString($Matches[1])
+            if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
+            $b = Read-Body $req
+            if (-not (Get-SiteBackupPath $name "$($b.file)")) { Send-Error $ctx 404 'That backup is not there any more.'; return }
+            $script:DbCount.Remove($name)
+            Send-Started $ctx 'restore' "$name|$($b.file)|$(if ($b.backup -eq $true) { '1' } else { '0' })"
+            return
+        }
+        '^GET /api/sites/([^/]+)/reset-info$' {
+            $name = [uri]::UnescapeDataString($Matches[1])
+            if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
+            try { Send-Json $ctx (Get-ResetInfo $name) } catch { Send-Error $ctx 409 (Format-Sentence $_.Exception.Message) }
+            return
+        }
+        # { confirm: the site's name, flags: [...] } (Invoke-ResetSite)
+        '^POST /api/sites/([^/]+)/reset$' {
+            $name = [uri]::UnescapeDataString($Matches[1])
+            if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
+            $b = Read-Body $req
+            if ("$($b.confirm)" -cne $name) { Send-Error $ctx 400 'Type the site name to confirm.'; return }
+            $flags = @(@($b.flags) | ForEach-Object { "$_" } | Where-Object { $script:ResetFlags -contains $_ })
+            if (-not @($flags | Where-Object { $script:ResetActions -contains $_ }).Count) { Send-Error $ctx 400 'Tick at least one thing to reset.'; return }
+            $script:DbCount.Remove($name)
+            Send-Started $ctx 'reset' "$name|$($flags -join ',')"
             return
         }
         # Clean up dialog: what each item would remove (counted in the background).
