@@ -525,12 +525,20 @@ $script:SettingsDefaults = [ordered]@{
     startupShow  = $false   # ...and show the window (off: tray only)
     closeAction  = 'tray'   # tray | ask | stop
     stopBackup   = 'backup' # backup | ask | none
+    keepBackups  = 5        # database backups kept per site (helper\backup-keep.ps1)
+    autoBackup   = 'off'    # automatic backups: off | hours | daily | weekly (cp-autobackup.ps1)
+    autoHours    = '6'      # hours: every so many
+    autoTime     = '14:00'  # daily, weekly: at
+    autoDays     = '0'      # weekly: on (0 = Sunday), comma separated
+    autoSkip     = ''       # sites left out, comma separated
     notifyMail   = $true
     notifyJobs   = $true
     errorAlerts  = 'fatal'  # toast for caught PHP errors: off | fatal | warning (fatal and warnings) | all
     adminLogin   = $true    # WP admin opens logged in (one-time codes, scripts\php\admin-login.php)
 }
-$script:SettingsChoices = @{ closeAction = @('tray', 'ask', 'stop'); stopBackup = @('backup', 'ask', 'none'); errorAlerts = @('off', 'fatal', 'warning', 'all') }
+$script:SettingsChoices = @{ autoBackup = @('off', 'hours', 'daily', 'weekly'); autoHours = @('1', '2', '3', '4', '6', '12'); closeAction = @('tray', 'ask', 'stop'); stopBackup = @('backup', 'ask', 'none'); errorAlerts = @('off', 'fatal', 'warning', 'all') }
+$script:SettingsRanges = @{ keepBackups = @(2, 100) }
+$script:SettingsTexts = @{ autoTime = '^([01]\d|2[0-3]):[0-5]\d\z'; autoDays = '^[0-6](,[0-6])*\z'; autoSkip = '^([A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*)?\z' }
 $script:SettingsFile = Join-Path $script:BASE 'config\app-settings.json'
 
 function Get-AppSettings {
@@ -543,6 +551,8 @@ function Get-AppSettings {
                 $v = $saved.$k
                 if ($null -eq $v) { continue }
                 if ($script:SettingsChoices.Contains($k)) { if ($script:SettingsChoices[$k] -contains "$v") { $s[$k] = "$v" } }
+                elseif ($script:SettingsTexts.Contains($k)) { if ($v -is [string] -and $v -match $script:SettingsTexts[$k]) { $s[$k] = $v } }
+                elseif ($script:SettingsRanges.Contains($k)) { $r = $script:SettingsRanges[$k]; if ($v -is [int] -or $v -is [long]) { $s[$k] = [int][math]::Min($r[1], [math]::Max($r[0], $v)) } }
                 elseif ($v -is [bool]) { $s[$k] = $v }
             }
             # 2.6 had an on/off "notifyErrors" (fatal only); off carries over.
@@ -550,6 +560,42 @@ function Get-AppSettings {
         } catch { }
     }
     return $s
+}
+
+# ---- automatic backups (cp-autobackup.ps1) ------------------------------------
+$script:autoCheckAt = [DateTime]::MinValue
+$script:mysqlUpAt = $null
+# Called every loop pass; looks every 20 seconds. Needs MySQL up for 2 minutes
+# (a missed backup waits until a starting stack has settled) and no other job.
+function Step-AutoBackup {
+    $now = Get-Date
+    if (($now - $script:autoCheckAt).TotalSeconds -lt 20) { return }
+    $script:autoCheckAt = $now
+    $cfg = Get-AppSettings
+    if ($cfg.autoBackup -eq 'off') { $script:mysqlUpAt = $null; return }
+    if (-not (Test-Proc 'mysqld')) { $script:mysqlUpAt = $null; return }
+    if (-not $script:mysqlUpAt) { $script:mysqlUpAt = $now }
+    $state = Get-AutoBackupState
+    if (-not $state.last -and -not $state.since) { Set-AutoBackupState @{ since = $now }; return }
+    $next = Get-AutoBackupNext $cfg $state $now
+    if (-not $next -or $next -gt $now -or ($now - $script:mysqlUpAt).TotalSeconds -lt 120) { return }
+    if ($shared.Busy -or (Get-PathMismatch)) { return }
+    # Noted before it runs: whatever happens, it isn't tried again before the next time.
+    # If that can't be saved, it doesn't run, or it would run again and again.
+    try { Set-AutoBackupState @{ last = $now } } catch { Write-Log "Automatic backup FAILED - $($_.Exception.Message)" 'err'; $script:autoCheckAt = $now.AddMinutes(10); return }
+    [void](Start-Op 'auto-backup' $cfg.autoSkip)
+}
+
+# What Settings shows under the schedule.
+function Get-AutoBackupView($cfg) {
+    $s = Get-AutoBackupState
+    $next = Get-AutoBackupNext $cfg $s (Get-Date)
+    [ordered]@{
+        last   = $(if ($s.last) { $s.last.ToString('o') } else { $null })
+        done   = $s.done
+        failed = @($s.failed)
+        next   = $(if ($next) { $next.ToString('o') } else { $null })
+    }
 }
 
 # admin-login.php is switched off by "off" in config\admin-login.txt, like the catchers.
@@ -596,6 +642,13 @@ function Set-AppSettings($body) {
         if ($script:SettingsChoices.Contains($k)) {
             if ($script:SettingsChoices[$k] -notcontains "$v") { throw "Invalid value for '$k'." }
             $s[$k] = "$v"
+        } elseif ($script:SettingsTexts.Contains($k)) {
+            if ($v -isnot [string] -or $v -notmatch $script:SettingsTexts[$k]) { throw "Invalid value for '$k'." }
+            $s[$k] = $v
+        } elseif ($script:SettingsRanges.Contains($k)) {
+            $r = $script:SettingsRanges[$k]
+            if (($v -isnot [int] -and $v -isnot [long]) -or $v -lt $r[0] -or $v -gt $r[1]) { throw "'$k' must be a number from $($r[0]) to $($r[1])." }
+            $s[$k] = [int]$v
         } elseif ($v -is [bool]) { $s[$k] = $v }
         else { throw "'$k' must be true or false." }
     }
@@ -1094,6 +1147,7 @@ function Handle-Request($ctx) {
                 progress = if ($shared.Busy -eq 'new-site') { Get-NewSiteProgress $script:opArg } else { $shared.Progress }
                 seq      = $shared.Seq
                 settings = Get-AppSettings
+                autoBackup = Get-AutoBackupView (Get-AppSettings)
             }
             return
         }
@@ -1106,6 +1160,8 @@ function Handle-Request($ctx) {
             if (-not $body) { Send-Error $ctx 400 'Send the settings to change.'; return }
             try {
                 $saved = Set-AppSettings $body
+                # A changed schedule counts from now.
+                if (@($body.PSObject.Properties.Name | Where-Object { $_ -in 'autoBackup', 'autoHours', 'autoTime', 'autoDays' }).Count) { Set-AutoBackupState @{ since = (Get-Date) } }
                 if ($null -ne $body.adminLogin) { Sync-AdminLoginFile $saved.adminLogin }
                 Send-Json $ctx $saved
             } catch { Send-Error $ctx 400 $_.Exception.Message }
@@ -1543,6 +1599,7 @@ while ($listener.IsListening) {
         }
     }
     Complete-Op
+    try { Step-AutoBackup } catch { }
     if (-not $shared.Busy) {
         if ($ParentPid -and -not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { break }
         if ($script:exitAt -and (Get-Date) -gt $script:exitAt) { break }

@@ -59,6 +59,9 @@ back/
 # The app's own preferences (Settings page); the server has defaults when it's missing
 /config/app-settings.json
 
+# Automatic backups: when the last one ran
+/config/auto-backup.json
+
 # PHP & MySQL settings, the ini file PHP reads from them, and OPcache's saved copies
 /config/php-tuning.json
 /config/php-ini/

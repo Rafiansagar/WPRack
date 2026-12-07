@@ -15,6 +15,7 @@ switch ($Action) {
     'reload'        { Invoke-NginxReload | Out-Null }
     'new-site'      { Invoke-NewSite $Arg }
     'backup'        { Invoke-Backup $Arg }
+    'auto-backup'   { Invoke-AutoBackup $Arg }
     'delete'        { Invoke-DeleteSite $Arg }
     'clone'         { Invoke-CloneSite $Arg }
     'db-clean'      { Invoke-DbClean $Arg }

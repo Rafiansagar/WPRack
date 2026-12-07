@@ -4,6 +4,8 @@
 #  Reuses scripts/create-nginx-conf.ps1.
 # ============================================================================
 
+. (Join-Path $PSScriptRoot 'helper\backup-keep.ps1')
+
 # ---- REAL: per-site DB backup (mysqldump; does not modify data) ------------
 function Invoke-Backup([string]$name) {
     if (-not (Test-Proc 'mysqld')) { Write-Log "Backup '$name' FAILED - MySQL is not running." 'err'; return }
@@ -22,7 +24,7 @@ function Invoke-Backup([string]$name) {
             $kb = [math]::Round((Get-Item $file).Length / 1KB, 1)
             Write-Log "Backup OK - sites\$name\sql\backup-$ts.sql ($kb KB)" 'ok'
             Get-ChildItem $sqlDir -Filter 'backup-*.sql' | Sort-Object LastWriteTime -Descending |
-                Select-Object -Skip 2 | Remove-Item -Force -ErrorAction SilentlyContinue
+                Select-Object -Skip (Get-BackupKeep $script:BASE) | Remove-Item -Force -ErrorAction SilentlyContinue
         } else {
             Write-Log "Backup '$name' FAILED (mysqldump exit $LASTEXITCODE)." 'err'
             if (Test-Path $file) { Remove-Item $file -Force -ErrorAction SilentlyContinue }

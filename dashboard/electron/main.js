@@ -445,6 +445,7 @@ function notify(title, content, level, onClick, opts = {}) {
 const DONE = { start: () => 'Start stack', stop: () => 'Stop stack', 'stop-nobackup': () => 'Stop stack', reload: () => 'Reload Nginx',
   setup: () => 'Setup', 'new-site': n => `New site: ${n}`, backup: n => `Backup: ${n}`, delete: n => `Delete site: ${n}`,
   clone: n => `Clone site: ${String(n).split('|')[1] || n}`,
+  'auto-backup': () => 'Automatic backup',
   'db-clean': n => `Clean up database: ${String(n).split('|')[0]}`,
   'fix-paths': () => 'Fix paths',
   'mail-on': () => 'Mail catcher on', 'mail-off': () => 'Mail catcher off' };
@@ -457,6 +458,7 @@ async function jobDone(job, task, afterSeq) {
   try { entries = (await api('GET', `/api/log?after=${afterSeq}`)).entries || []; } catch { }
   const last = [...entries].reverse().find(e => e.level !== 'info') || entries[entries.length - 1];
   if (!last) return;
+  if (job === 'auto-backup' && last.level === 'ok') return;   // only when it failed
   notify(`WPRack - ${(DONE[job] || (() => job))(task)}`, String(last.msg).trim(), last.level, showWindow);
 }
 
@@ -665,7 +667,7 @@ async function checkUpdate() {
 
 // ---- tray ------------------------------------------------------------------
 const LABEL = { start: 'Starting stack', stop: 'Stopping stack', 'stop-nobackup': 'Stopping stack', reload: 'Reloading Nginx',
-  setup: 'Running setup', 'new-site': 'Creating site', backup: 'Backing up', delete: 'Deleting site', clone: 'Cloning site', 'db-clean': 'Cleaning up database', 'fix-paths': 'Fixing paths',
+  setup: 'Running setup', 'new-site': 'Creating site', backup: 'Backing up', 'auto-backup': 'Automatic backup', delete: 'Deleting site', clone: 'Cloning site', 'db-clean': 'Cleaning up database', 'fix-paths': 'Fixing paths',
   'mail-on': 'Turning mail catcher on', 'mail-off': 'Turning mail catcher off' };
 
 function statusText(st) {

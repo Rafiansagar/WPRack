@@ -115,7 +115,8 @@ The tray icon starts and stops the stack, opens phpMyAdmin and the inbox, and sh
   - The dialog counts each item first; nothing is removed until you confirm.
   - A backup always runs first, into `sites\<site>\sql\`, and nothing is cleaned if it fails.
   - Only WordPress's own leftovers are touched: plugin tables, settings, users and unexpired transients never are. Each item is all or nothing, and an optimized table is swapped in only when its rebuild is complete.
-- **Backups:** databases are backed up when you stop the stack (or ask each time, set in **Settings**), and on demand per site. They go to `sites\<site>\sql\`, keeping the latest two.
+- **Backups:** databases are backed up when you stop the stack (or ask each time, set in **Settings**), and on demand per site. They go to `sites\<site>\sql\`, keeping the latest 5 of each site (2 to 100, set in **Settings > Stack**).
+- **Automatic backup** (**Settings > Stack**, off at first) backs up your sites every few hours, daily or weekly at a set time. It runs while WPRack is open (the tray is enough) and the stack is running, never starts the stack itself, and makes up for missed times with one backup a couple of minutes after the stack next starts.
 
 ### Mail catcher
 

@@ -503,10 +503,19 @@
   .opt .s { display: block; font-size: 12.5px; color: var(--muted); margin-top: 1px; }
   .opt code { font-size: 12.5px; }
   .opt select.pick { max-width: 260px; }
+  .opt input.num, .opt input.time { width: 76px; height: 30px; padding: 0 8px 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font-size: 13px; }
   .opt .ok { color: var(--on); font-size: 12.5px; font-weight: 600; opacity: 0; transition: opacity .2s; min-width: 40px; text-align: right; }
   .opt .ok.show { opacity: 1; }
   .indent { padding-left: 16px; border-left: 2px solid var(--line); margin: 0 0 6px 2px; }
   .indent .opt { border-top: 0; padding: 8px 0; }
+  .opt input.time { width: 116px; }
+  .opt-sub { border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+  .auto-sites { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 14px; padding: 2px 0 10px; }
+  .auto-sites label { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; cursor: pointer; }
+  .auto-sites label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .auto-sites input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--action); }
+  .auto-note { margin: 4px 0 10px; font-size: 13px; color: var(--muted); }
+  .auto-note .bad { color: var(--off); }
   .indent[inert] { opacity: .45; }
   .settings-grid { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 24px; align-items: start; }
   @media (max-width: 1180px) { .settings-grid { grid-template-columns: 130px minmax(0, 1fr); gap: 16px; } }
@@ -776,7 +785,7 @@
     'new-site': n => `Creating ${n}`, backup: n => `Backing up ${n}`, delete: n => `Deleting ${n}`,
     clone: n => `Cloning ${String(n).split('|')[0]} to ${String(n).split('|')[1]}`,
     'db-clean': n => `Cleaning up ${String(n).split('|')[0]}`,
-    'fix-paths': () => 'Fixing paths',
+    'fix-paths': () => 'Fixing paths', 'auto-backup': () => 'Automatic backup',
     'mail-on': () => 'Turning mail catcher on', 'mail-off': () => 'Turning mail catcher off',
   };
 
@@ -1578,6 +1587,7 @@
           ${group('Appearance', row('s-theme', 'Theme', '', `<div class="seg" role="group" aria-labelledby="s-theme" id="themeSeg">${[['auto', 'Match Windows'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button aria-pressed="${theme === v}" data-theme="${v}">${l}</button>`).join('')}</div>`))}
         </div>`,
         stack: () => `<div class="card opt-card">
+          ${group('Backups', row('s-keepBackups', 'Database backups to keep per site', '2 to 100. Older ones are deleted at the next backup.', `<input class="pick num" type="number" id="keepBackups" min="2" max="100" step="1" value="${cfg.keepBackups ?? 5}" aria-labelledby="s-keepBackups">`) + `<div class="opt-sub" id="autoBox">${autoHtml(cfg)}</div>`)}
           ${group('Stopping', row('s-stopBackup', 'When I stop the stack', "Backups go to each site's sql folder", seg('stopBackup', [['backup', 'Back up databases'], ['ask', 'Ask each time'], ['none', "Don't back up"]])))}
           ${group('WP admin', row('s-adminLogin', 'Open WP admin logged in', "WP admin logs you in as the site's first administrator. Log in as… in a site's menu picks another.", sw('adminLogin', cfg.adminLogin !== false)))}
           ${group('Links', row('s-host', 'Open site links using', 'The network address works from your phone or another device on the same network', `<select class="pick" id="hostSel" aria-labelledby="s-host">${state.hosts.map(h => `<option value="${esc(h)}" ${h === host() ? 'selected' : ''}>${h === 'localhost' ? 'This PC (localhost)' : `Network address (${esc(h)})`}</option>`).join('')}</select>`))}
@@ -1606,6 +1616,13 @@
             for (const x of $$('button', g)) x.setAttribute('aria-pressed', x === b);
             saveSetting(g.dataset.set, b.dataset.v, g);
           };
+          const kb = $('#keepBackups');
+          if (kb) kb.onchange = () => {
+            const n = Math.round(+kb.value);
+            kb.value = kb.value.trim() && isFinite(n) ? Math.min(100, Math.max(2, n)) : (state.settings?.keepBackups ?? 5);
+            saveSetting('keepBackups', +kb.value, kb).then(autoNote);
+          };
+          if (kb) wireAuto();
           const hs = $('#hostSel');
           if (hs) hs.onchange = e => { try { localStorage.setItem('cp-host', e.target.value); } catch { } savedFlash(e.target); };
           for (const b of $$('#themeSeg button')) b.onclick = () => {
@@ -1617,6 +1634,65 @@
       };
     },
   };
+
+  // ---- Settings > Stack > Automatic backup ----
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const autoSites = () => (state.sites || []).filter(s => s.config);
+  function autoHtml(cfg) {
+    const mode = cfg.autoBackup || 'off', skip = (cfg.autoSkip || '').split(',').filter(Boolean), days = (cfg.autoDays || '0').split(',');
+    const row = (id, t, s, ctrl) => `<div class="opt"><span><span class="t" id="${id}">${t}</span>${s ? `<span class="s">${s}</span>` : ''}</span><span class="ok" aria-live="polite"></span>${ctrl}</div>`;
+    const btn = (on, v, l) => `<button aria-pressed="${on}" data-v="${v}">${l}</button>`;
+    const all = autoSites(), n = all.filter(s => !skip.includes(s.name)).length;
+    return row('s-auto', 'Automatic backup', 'Runs while WPRack is open (the tray is enough) and the stack is running', `<div class="seg" role="group" aria-labelledby="s-auto" id="autoMode">${[['off', 'Off'], ['hours', 'Every few hours'], ['daily', 'Daily'], ['weekly', 'Weekly']].map(([v, l]) => btn(mode === v, v, l)).join('')}</div>`)
+      + (mode === 'off' ? '' : `<div class="indent">
+        ${mode === 'hours' ? row('s-autoHours', 'Every', '', `<select class="pick" id="autoHours" aria-labelledby="s-autoHours">${['1', '2', '3', '4', '6', '12'].map(h => `<option value="${h}" ${h === (cfg.autoHours || '6') ? 'selected' : ''}>${plural(+h, 'hour')}</option>`).join('')}</select>`) : ''}
+        ${mode === 'weekly' ? row('s-autoDays', 'On', '', `<div class="seg" role="group" aria-labelledby="s-autoDays" id="autoDays">${[1, 2, 3, 4, 5, 6, 0].map(d => btn(days.includes(String(d)), d, DAYS[d])).join('')}</div>`) : ''}
+        ${mode !== 'hours' ? row('s-autoTime', 'At', '', `<input class="pick time" type="time" id="autoTime" value="${esc(cfg.autoTime || '14:00')}" aria-labelledby="s-autoTime">`) : ''}
+        ${row('s-autoSites', 'Sites', '', `<span class="s" id="autoCount">${n === all.length ? 'All' : `${n} of ${all.length}`}</span>`)}
+        <div class="auto-sites" id="autoSites">${all.map(s => `<label><input type="checkbox" value="${esc(s.name)}" ${skip.includes(s.name) ? '' : 'checked'}><span title="${esc(s.name)}">${esc(s.name)}</span></label>`).join('')}</div>
+        <p class="auto-note" id="autoNote"></p></div>`);
+  }
+  // How far back the kept backups reach, the last one and the next one.
+  function autoNote() {
+    const el = $('#autoNote'), cfg = state.settings || st()?.settings, a = st()?.autoBackup;
+    if (!el || !cfg) return;
+    const keep = cfg.keepBackups ?? 5, per = (cfg.autoDays || '0').split(',').length, hrs = keep * +(cfg.autoHours || 6);
+    const span = cfg.autoBackup === 'hours' ? (hrs < 48 ? plural(hrs, 'hour') : plural(Math.round(hrs / 24), 'day')) : cfg.autoBackup === 'daily' ? plural(keep, 'day') : per < keep ? plural(Math.floor(keep / per), 'week') : plural(Math.max(1, Math.round(keep * 7 / per)), 'day');
+    const when = iso => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const failed = [].concat(a?.failed || []);
+    const last = busy() === 'auto-backup' ? 'running now' : a?.last ? `${when(a.last)}${failed.length ? `, <span class="bad">failed for ${esc(failed.join(', '))}</span>` : `, ${plural(a.done, 'site')}`}` : 'none yet';
+    const next = !a?.next ? '–' : new Date(a.next) > Date.now() ? when(a.next) : svcs().mysql ? 'in a few minutes' : 'when the stack next runs';
+    const html = `Last backup: ${last}<br>Next backup: ${next}<br>Keeping ${keep} backups covers about the last ${span}, less if you also back up by hand.`;
+    if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+  }
+  function wireAuto() {
+    const save = async (key, value, el) => { await saveSetting(key, value, el); await tick(); autoNote(); };
+    const mode = $('#autoMode');
+    mode.onclick = async e => {
+      const b = e.target.closest('button'); if (!b || b.getAttribute('aria-pressed') === 'true') return;
+      await saveSetting('autoBackup', b.dataset.v, mode);
+      if (!$('#autoBox')) return;
+      $('#autoBox').innerHTML = autoHtml(state.settings); wireAuto();
+      savedFlash($('#autoMode')); $(`#autoMode [data-v="${b.dataset.v}"]`)?.focus();
+      await tick(); autoNote();
+    };
+    const h = $('#autoHours'), t = $('#autoTime'), d = $('#autoDays'), l = $('#autoSites');
+    if (h) h.onchange = () => save('autoHours', h.value, h);
+    if (t) t.onchange = () => { if (t.value) save('autoTime', t.value.slice(0, 5), t); };
+    if (d) d.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      const on = $$('button', d).filter(x => (x === b) !== (x.getAttribute('aria-pressed') === 'true')).map(x => x.dataset.v);
+      if (!on.length) return;   // at least one day
+      b.setAttribute('aria-pressed', on.includes(b.dataset.v));
+      save('autoDays', on.sort().join(','), d);
+    };
+    if (l) l.onchange = () => {
+      const boxes = $$('input', l), off = boxes.filter(x => !x.checked).map(x => x.value);
+      $('#autoCount').textContent = off.length ? `${boxes.length - off.length} of ${boxes.length}` : 'All';
+      save('autoSkip', off.join(','), $('#autoCount'));
+    };
+    autoNote();
+  }
 
   // ---- PHP & MySQL card (Stack page) ----
   // Shows the values in effect: the stack's own (php.ini, my.ini) unless changed
@@ -2220,6 +2296,7 @@
       if (state.errors || ['errors', 'site'].includes(parseRoute().page)) await loadErrors();
       if (state.net || ['network', 'site'].includes(parseRoute().page)) await loadNet();
       renderPage();
+      autoNote();
     } catch (e) {
       if (e.status === 403) return location.reload();   // the server restarted with a new token
       // Status answered, so the server is up; the rest retries on the next tick.

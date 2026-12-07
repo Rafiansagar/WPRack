@@ -7,6 +7,7 @@ $mysqldump  = "$Base\mysql\bin\mysqldump.exe"
 $mysqladmin = "$Base\mysql\bin\mysqladmin.exe"
 $sitesDir   = "$Base\sites"
 $logFile    = "$Base\logs\backup.log"
+$keep       = & { . (Join-Path $PSScriptRoot 'backup-keep.ps1'); Get-BackupKeep $Base }
 $timestamp  = Get-Date -Format "yyyy-MM-dd-HH-mm"
 
 function Log($msg) {
@@ -90,8 +91,8 @@ foreach ($site in $sites) {
 
     $existing = Get-ChildItem $siteBackupDir -Filter "backup-*.sql" |
                 Sort-Object LastWriteTime -Descending
-    if ($existing.Count -gt 2) {
-        foreach ($old in ($existing | Select-Object -Skip 2)) {
+    if ($existing.Count -gt $keep) {
+        foreach ($old in ($existing | Select-Object -Skip $keep)) {
             Remove-Item $old.FullName -Force -ErrorAction SilentlyContinue
             Log "[~] Removed old backup: $($old.Name)"
         }
