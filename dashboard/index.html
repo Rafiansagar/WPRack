@@ -573,6 +573,37 @@
   dialog summary { padding: 9px 12px; font-size: 13px; font-weight: 500; cursor: pointer; }
   dialog details > div { padding: 2px 12px 4px; max-height: min(340px, 36vh); overflow: auto; border-top: 1px solid var(--line); }
   dialog details label.check { margin: 8px 0; }
+  /* npm tab: one card, a toolbar, one row per package; scripts open under it */
+  .npm-node { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+  .npm-node i { width: 7px; height: 7px; border-radius: 50%; background: var(--on); }
+  .npm-need { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid var(--line); font-size: 13px; background: color-mix(in srgb, var(--action) 6%, transparent); }
+  .npm-need span { flex: 1; color: var(--muted); }
+  .npm-need b { color: var(--ink); font-weight: 600; }
+  .npm-need .bar { width: 140px; }
+  .np + .np { border-top: 1px solid var(--line); }
+  .np-h { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto auto; align-items: center; column-gap: 14px; width: 100%; min-height: 54px; padding: 8px 20px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .np-h:hover { background: var(--panel-2); }
+  .np-h .chev { width: 7px; height: 7px; border-right: 1.6px solid var(--muted); border-bottom: 1.6px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; }
+  .np-h[aria-expanded="true"] .chev { transform: rotate(45deg); }
+  .np-h .t { min-width: 0; }
+  .np-h .t b { display: block; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np-h .t small { display: block; margin-top: 1px; font: 11.5px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np-h .flag { font-size: 12.5px; white-space: nowrap; color: var(--wait-text); }
+  .np-h .n { font-size: 12.5px; color: var(--muted); white-space: nowrap; min-width: 62px; text-align: right; }
+  .np-b { padding: 0 20px 14px 46px; }
+  .np-bar { display: flex; align-items: center; gap: 10px; padding: 2px 0 10px; font-size: 12.5px; color: var(--muted); }
+  .np-bar .grow { flex: 1; min-width: 0; }
+  .np-bar .warn { color: var(--wait-text); }
+  .np-list { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .npm-row { display: grid; grid-template-columns: minmax(96px, max-content) minmax(0, 1fr) auto; align-items: center; column-gap: 14px; min-height: 38px; padding: 3px 6px 3px 12px; font-size: 13px; }
+  .npm-row + .npm-row { border-top: 1px solid var(--line); }
+  .npm-row:hover { background: color-mix(in srgb, var(--panel-2) 70%, transparent); }
+  .npm-row .nm { font: 500 12.5px var(--mono); }
+  .npm-row .cmd { font: 11.5px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .npm-ib { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12.5px; font-weight: 500; cursor: pointer; }
+  .npm-ib:hover:not(:disabled) { background: var(--panel-2); color: var(--ink); }
+  .npm-ib:disabled { opacity: .45; cursor: default; }
+  .npm-ib.go { color: var(--action-text); }
   dialog details label.check > .n { flex: none; color: var(--muted); font-size: 13px; }
   dialog details select.pick { display: inline-block; width: auto; height: 26px; margin: 0 0 0 6px; padding: 0 22px 0 8px; font-size: 12.5px; }
   dialog label.check .meta { display: block; margin-top: 2px; font-size: 12.5px; }
@@ -866,7 +897,7 @@
     export: n => `Exporting ${String(n).split('|')[0]}`, import: n => `Importing ${String(n).split('|')[0]}`,
     restore: n => `Restoring ${String(n).split('|')[0]}`, reset: n => `Resetting ${String(n).split('|')[0]}`,
     'db-clean': n => `Cleaning up ${String(n).split('|')[0]}`,
-    'fix-paths': () => 'Fixing paths', 'auto-backup': () => 'Automatic backup',
+    'fix-paths': () => 'Fixing paths', 'auto-backup': () => 'Automatic backup', 'node-get': () => 'Downloading Node.js',
     'mail-on': () => 'Turning mail catcher on', 'mail-off': () => 'Turning mail catcher off',
   };
 
@@ -1363,6 +1394,78 @@
       if (d.returnValue === 'ok') act('POST', '/api/import', { path: f.path.value.trim(), name: f.site.value.trim() });
     }, { once: true });
   }
+
+  // ================= npm tab =================
+  // Each plugin or theme with a package.json and its scripts. Run opens the script in
+  // a cmd window of its own; WPRack only lists and starts.
+  const npmData = {};   // site -> { data, expanded: Set of folders, kind, scroll, sig }
+  let npmSite = '', npmTick = 0;
+  const npmOf = name => npmData[name] || (npmData[name] = { data: null, expanded: new Set(), sig: '' });
+  const npmPath = name => `/api/sites/${encodeURIComponent(name)}/npm`;
+  function npmMount(name) { npmSite = name; npmOf(name).sig = ''; npmRender(name); npmLoad(name); }
+  async function npmLoad(name) {
+    const N = npmOf(name);
+    try { N.data = await call('GET', npmPath(name)); } catch (e) { N.data = { error: e.message }; }
+    npmRender(name);
+  }
+  // Reloads now and then, so node_modules shows up after an install in the cmd window.
+  setInterval(() => {
+    const { page, a, b } = parseRoute();
+    if (page !== 'site' || b !== 'npm' || a !== npmSite || document.hidden || !$('#npmTab')) return;
+    const prog = $('#npmProg');
+    if (prog && busy() === 'node-get') prog.textContent = st()?.progress?.text || 'Working…';
+    if (++npmTick % 5 === 0) npmLoad(a);
+  }, 1000);
+  function npmRender(name) {
+    const box = $('#npmTab'); if (!box) return;
+    const N = npmOf(name), d = N.data, b = busy();
+    const sig = JSON.stringify([d, [...N.expanded], N.kind, b, svcs()]);
+    if (sig === N.sig) return;
+    N.sig = sig;
+    if (!d) { box.innerHTML = '<div class="card"><div class="empty"><span class="skel" style="width:240px"></span></div></div>'; return; }
+    if (d.error) { box.innerHTML = `<div class="card"><div class="empty"><h3>Couldn't read the site's packages</h3><p>${esc(d.error)}</p></div></div>`; return; }
+    const nd = d.node, getting = b === 'node-get';
+    // Plugins and themes on tabs of their own; the first with packages is shown first.
+    const of = k => d.packages.filter(p => p.folder.startsWith(`${k}/`));
+    if (!N.kind || (!of(N.kind).length && of(N.kind === 'plugins' ? 'themes' : 'plugins').length)) N.kind = of('plugins').length || !of('themes').length ? 'plugins' : 'themes';
+    const shown = of(N.kind);
+    const seg = `<div class="seg npm-seg" role="group" aria-label="Show">${[['plugins', 'Plugins'], ['themes', 'Themes']].map(([k, l]) => `<button data-npm-kind="${k}" aria-pressed="${N.kind === k}">${l}<span class="n">${of(k).length}</span></button>`).join('')}</div>`;
+    const nodeTxt = nd.source ? `<span class="npm-node" title="${nd.source === 'pc' ? 'Installed on this PC' : "Portable copy in the stack's node folder"}"><i></i>Node.js ${esc(nd.node)} · npm ${esc(nd.npm)}${nd.source === 'portable' ? ' (portable)' : ''}</span>` : '';
+    const need = nd.source ? '' : `<div class="npm-need"><span><b>Node.js isn't on this PC.</b> Download a portable copy (about 35 MB) into the stack's <code>node</code> folder; nothing gets installed. A Node.js you install yourself later is used instead.</span>
+        ${getting ? `<span class="bar indeterminate"><i></i></span><span id="npmProg">${esc(st()?.progress?.text || 'Working…')}</span>`
+          : `<button class="btn primary sm" data-npm-get ${b ? 'disabled title="Wait for the current job to finish"' : ''}>${ic('dl', 14)}Download Node.js</button>`}</div>`;
+    const noNode = nd.source ? '' : 'disabled title="Node.js is needed first"';
+    const run = (p, key, label, text) => `<button class="npm-ib go" data-npm-run="${esc(key)}" data-folder="${esc(p.folder)}" title="Run ${esc(label)} in a cmd window" aria-label="Run ${esc(label)} in a cmd window" ${noNode}>${ic('ext', 13)}${text}</button>`;
+    const row = (p, s) => `<div class="npm-row"><span class="nm">${esc(s.name)}</span><span class="cmd" title="${esc(s.cmd)}">${esc(s.cmd)}</span>${run(p, s.name, s.name, 'Run')}</div>`;
+    const pkgs = shown.map(p => {
+      const ex = N.expanded.has(p.folder) || shown.length === 1;
+      const flag = p.nodeModules ? '<span></span>' : '<span class="flag warn">No node_modules</span>';
+      const sub = [p.folder.replace(/^[^/]+\//, ''), p.version && `v${p.version}`].filter(Boolean).join(' · ');
+      const lock = p.lock === 'yarn' || p.lock === 'pnpm' ? `<span class="warn">Uses ${p.lock}: npm install may pick other versions.</span>` : '';
+      const body = !ex ? '' : `<div class="np-b">
+          <div class="np-bar"><span class="grow">${p.error ? `<span class="warn">${esc(p.error)}</span>` : lock || (p.nodeModules ? 'node_modules installed' : 'node_modules is missing: run npm install first')}</span>
+            ${run(p, '@install', 'npm install', 'npm install')}</div>
+          ${(p.scripts || []).length ? `<div class="np-list">${p.scripts.map(s => row(p, s)).join('')}</div>` : '<div class="np-bar">package.json has no scripts.</div>'}</div>`;
+      return `<div class="np"><button class="np-h" data-npm-pkg="${esc(p.folder)}" aria-expanded="${ex}"><span class="chev" aria-hidden="true"></span>
+          <span class="t"><b>${esc((p.title || p.name || p.folder) + (p.sub ? ` / ${p.sub}` : ''))}</b><small>${esc(sub)}</small></span>${flag}<span class="n">${plural((p.scripts || []).length, 'script')}</span></button>${body}</div>`;
+    }).join('');
+    const none = `<div class="empty"><span class="ico">${ic('code', 20)}</span><h3>No package.json in ${N.kind}</h3><p>None of ${esc(name)}'s ${N.kind} has a <code>package.json</code>, in its own folder or one level down.</p></div>`;
+    // The list scrolls inside the card (which fills the window), so the switch stays in view.
+    box.innerHTML = `<div class="card feed-card npm-card"><div class="feed-head">${seg}${nodeTxt}</div>${need}<div class="feed-list" id="npmList">${shown.length ? pkgs : none}</div></div>`;
+    const list = $('#npmList', box);
+    if (N.scroll) list.scrollTop = N.scroll;
+    list.onscroll = () => { N.scroll = list.scrollTop; };
+    fitFeed();
+    for (const x of $$('[data-npm-kind]', box)) x.onclick = () => { N.kind = x.dataset.npmKind; N.scroll = 0; npmRender(name); };
+    $('[data-npm-get]', box)?.addEventListener('click', () => act('POST', '/api/node/get'));
+    for (const x of $$('[data-npm-pkg]', box)) x.onclick = () => { const f = x.dataset.npmPkg; N.expanded.has(f) ? N.expanded.delete(f) : N.expanded.add(f); npmRender(name); };
+    for (const x of $$('[data-npm-run]', box)) x.onclick = async () => {
+      x.disabled = true;
+      try { await call('POST', `${npmPath(name)}/run`, { folder: x.dataset.folder, script: x.dataset.npmRun }); }
+      catch (e) { localLog(e.message); }
+      setTimeout(() => { x.disabled = false; }, 1200);   // one window per click, not per double click
+    };
+  }
   // One-click WP admin: the server writes a one-time code (60 s, single use) and answers
   // the site's own address with it; the site's admin-login.php logs in and opens wp-admin.
   async function openAdmin(s, user = '') {
@@ -1583,7 +1686,7 @@
       const pill = s.server === 'live' ? '<span class="pill live"><i></i>Live</span>' : s.server === 'disabled' ? '<span class="pill"><i></i>Disabled</span>' : svcs().nginx ? '<span class="pill warn"><i></i>Not answering</span>' : '<span class="pill"><i></i>Offline</span>';
       const eNew = state.errors ? errorsOf(name).filter(errIsNew).length : 0, eFatal = errNewFatal(name);
       const nSlow = st()?.network?.slowBySite?.[name] || 0;
-      const tabs = [['overview', 'Overview'], ['errors', 'Errors', eFatal || eNew, eFatal ? 'bad' : ''], ['mail', 'Mail', u], ['network', 'Network', nSlow, 'warn']];
+      const tabs = [['overview', 'Overview'], ['errors', 'Errors', eFatal || eNew, eFatal ? 'bad' : ''], ['mail', 'Mail', u], ['network', 'Network', nSlow, 'warn'], ['npm', 'npm']];
       let body = '';
       if (tab === 'overview') {
         const info = siteInfo[name];
@@ -1651,6 +1754,7 @@
       if (tab === 'mail') body = mailFeed(name);
       if (tab === 'errors') body = errorsFeed(name);
       if (tab === 'network') body = netCalls(name);
+      if (tab === 'npm') body = '<div id="npmTab"></div>';
       return {
         html: `<a class="back" href="#sites">${ic('left', 12)}Sites</a>
           <div class="phead"><h2>${esc(name)}</h2>${pill}
@@ -1680,6 +1784,7 @@
           wireMail(name);
           wireErrors(name);
           wireNet(name);
+          if (tab === 'npm') npmMount(name);
         },
       };
     },
@@ -2363,8 +2468,7 @@
     if (!card) return;
     const top = card.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop;
     const pad = parseFloat(getComputedStyle(page).paddingBottom) || 0;
-    card.style.maxHeight = `${Math.max(320, page.clientHeight - top - pad)}px`;
-  }
+    card.style.maxHeight = `${Math.max(320, page.clientHeight - top - pad)}px`;  }
   new ResizeObserver(fitFeed).observe($('#page'));
   function wireMail(site) {
     fitFeed();

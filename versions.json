@@ -27,6 +27,9 @@
     "file": "electron-v{v}-win32-x64.zip",
     "sums": "https://github.com/electron/electron/releases/download/v{v}/SHASUMS256.txt"
   },
+  "node": {
+    "version": "26.15.1"
+  },
   "rcedit": {
     "version": "2.0.0",
     "url": "https://github.com/electron/rcedit/releases/download/v{v}/rcedit-x64.exe",

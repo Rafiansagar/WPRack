@@ -19,6 +19,13 @@ logs/
 # Sites exported as a zip
 /exports/
 
+# Portable Node.js for the npm tab (downloaded when the PC has none) and its leftovers
+/node/
+/_node.zip
+/_node.zip.part
+/_node_tmp/
+/_node_cache/
+
 # Generated configs (per-site vhosts written by setup/new-site)
 config/nginx/
 

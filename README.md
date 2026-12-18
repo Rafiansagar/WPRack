@@ -119,6 +119,9 @@ The tray icon starts and stops the stack, opens phpMyAdmin and the inbox, and sh
 - **Restore database** (Backups card or **⋯** menu) puts one of a site's backups back, and can back up the current database first. The backup is loaded completely before it takes the site's place, so a broken one changes nothing.
 - **Reset site** (**⋯** menu) gives a site a fresh WordPress database, with its title, address, first administrator and files kept, and the current theme and plugins activated again. **Advanced** can delete only transients, theme options or custom tables, and plugins, themes or uploads, for good or into the site's `recycle` folder. Multisite isn't supported.
 - **Export site** (**⋯** menu) puts a site's files and database in one zip in the `exports` folder. **Import site**, next to **New site**, makes a new site from that zip with its own name and port, on this PC or another, its addresses updated as Clone does. It never overwrites a site.
+- **npm tab** (on a site's page) lists each plugin and theme with a `package.json` (in its own folder or one level down), on a Plugins and a Themes tab, with whether its `node_modules` is installed and each of its scripts with a **Run** button, plus **npm install**.
+  - **Run** opens the script in a cmd window of its own, in that folder. The window is the terminal: its colors, prompts and Ctrl+C. It stays open at a prompt afterwards with the same Node.js, for more npm commands. WPRack doesn't track or stop it.
+  - It uses the PC's own Node.js. Without one, **Download Node.js** puts the newest LTS in the stack's `node` folder (checked against nodejs.org's checksum); nothing is installed, and it keeps its npm cache there too. Once Node.js is installed on the PC, that one is used.
 - **Automatic backup** (**Settings > Stack**, off at first) backs up your sites every few hours, daily or weekly at a set time. It runs while WPRack is open (the tray is enough) and the stack is running, never starts the stack itself, and makes up for missed times with one backup a couple of minutes after the stack next starts.
 
 ### Mail catcher
@@ -338,6 +341,7 @@ localhost-wp/
 │  ├─ cp-core.ps1             Utilities, status checks
 │  ├─ cp-stack.ps1            Start, stop, reload, PHP & MySQL settings
 │  ├─ cp-sites.ps1            New site, backup, delete
+│  ├─ cp-npm.ps1              npm tab: packages, Node.js, Run in cmd
 │  ├─ cp-reset.ps1            Restore database, Reset site
 │  ├─ cp-transfer.ps1         Export site, Import site
 │  ├─ cp-paths.ps1            Fix paths after the stack folder is renamed or moved

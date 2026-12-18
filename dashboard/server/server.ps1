@@ -1445,6 +1445,29 @@ function Handle-Request($ctx) {
             Send-Started $ctx 'clone' "$src|$dst|$(if ($b.nodeModules -eq $true) { '1' } else { '0' })|$(if ($b.clean -eq $false) { '0' } else { '1' })"
             return
         }
+        '^GET /api/node$' { Send-Json $ctx (Get-NodeInfo); return }
+        # npm tab: Node.js (the PC's, else a portable copy) and the site's packages.
+        '^POST /api/node/get$' {
+            if ((Get-NodeInfo).source) { Send-Error $ctx 400 'Node.js is already there.'; return }
+            Send-Started $ctx 'node-get'
+            return
+        }
+        '^GET /api/sites/([^/]+)/npm$' {
+            $name = [uri]::UnescapeDataString($Matches[1])
+            if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
+            $pk = @(Get-NpmPackages $name | ForEach-Object { $_.Remove('path'); $_ })
+            Send-Json $ctx @{ node = (Get-NodeInfo); packages = $pk }
+            return
+        }
+        # Runs a script in a cmd window of its own. { folder, script } ("@install" is npm install)
+        '^POST /api/sites/([^/]+)/npm/run$' {
+            $name = [uri]::UnescapeDataString($Matches[1])
+            if (-not (Test-KnownSite $name)) { Send-Error $ctx 404 "No site named '$name'."; return }
+            $b = Read-Body $req
+            try { Open-NpmTerminal $name "$($b.folder)" "$($b.script)"; Send-Json $ctx @{ ok = $true } }
+            catch { Send-Error $ctx 400 "Can't run it: $($_.Exception.Message)" }
+            return
+        }
         # Export: the site as one zip in the exports folder. { nodeModules }
         '^POST /api/sites/([^/]+)/export$' {
             $name = [uri]::UnescapeDataString($Matches[1])

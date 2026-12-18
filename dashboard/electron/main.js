@@ -447,7 +447,7 @@ const DONE = { start: () => 'Start stack', stop: () => 'Stop stack', 'stop-nobac
   clone: n => `Clone site: ${String(n).split('|')[1] || n}`,
   export: n => `Export site: ${String(n).split('|')[0]}`, import: n => `Import site: ${String(n).split('|')[0]}`,
   restore: n => `Restore: ${String(n).split('|')[0]}`, reset: n => `Reset site: ${String(n).split('|')[0]}`,
-  'auto-backup': () => 'Automatic backup',
+  'auto-backup': () => 'Automatic backup', 'node-get': () => 'Node.js download',
   'db-clean': n => `Clean up database: ${String(n).split('|')[0]}`,
   'fix-paths': () => 'Fix paths',
   'mail-on': () => 'Mail catcher on', 'mail-off': () => 'Mail catcher off' };
@@ -669,7 +669,7 @@ async function checkUpdate() {
 
 // ---- tray ------------------------------------------------------------------
 const LABEL = { start: 'Starting stack', stop: 'Stopping stack', 'stop-nobackup': 'Stopping stack', reload: 'Reloading Nginx',
-  setup: 'Running setup', 'new-site': 'Creating site', backup: 'Backing up', 'auto-backup': 'Automatic backup', delete: 'Deleting site', clone: 'Cloning site', export: 'Exporting site', import: 'Importing site', restore: 'Restoring database', reset: 'Resetting site', 'db-clean': 'Cleaning up database', 'fix-paths': 'Fixing paths',
+  setup: 'Running setup', 'new-site': 'Creating site', backup: 'Backing up', 'auto-backup': 'Automatic backup', delete: 'Deleting site', clone: 'Cloning site', export: 'Exporting site', import: 'Importing site', restore: 'Restoring database', reset: 'Resetting site', 'node-get': 'Downloading Node.js', 'db-clean': 'Cleaning up database', 'fix-paths': 'Fixing paths',
   'mail-on': 'Turning mail catcher on', 'mail-off': 'Turning mail catcher off' };
 
 function statusText(st) {

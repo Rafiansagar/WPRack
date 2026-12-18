@@ -24,6 +24,7 @@ $script:PortsFile    = Join-Path $script:BASE 'config\ports.txt'
 . (Join-Path $script:ScriptsDir 'cp-reset.ps1')
 . (Join-Path $script:ScriptsDir 'cp-transfer.ps1')
 . (Join-Path $script:ScriptsDir 'cp-autobackup.ps1')
+. (Join-Path $script:ScriptsDir 'cp-npm.ps1')
 . (Join-Path $script:ScriptsDir 'cp-paths.ps1')
 
 # ---- GUI hooks, redirected -------------------------------------------------
