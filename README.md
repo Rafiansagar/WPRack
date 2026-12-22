@@ -102,6 +102,7 @@ The tray icon starts and stops the stack, opens phpMyAdmin and the inbox, and sh
 ### Sites
 
 - **New site** creates the database, installs WordPress, writes `wp-config.php` and an Nginx vhost, and picks the next free port.
+  - **Site type** is **Single site** or **Multisite**. A multisite is a network of subfolder sites (`/shop`), installed and ready: username `admin`, password `admin`. Its address is the one chosen in **Settings** under **Open site links using**; the other address redirects to it. Cloning, exporting and importing keep the network working.
 - One copy of WordPress (`_wordpress-latest.zip`) is kept and reused for a day, so most new sites need no internet and install in seconds. Downloads are tried 3 times and checked before use.
 - If a new site fails, it removes what it created so you can try the same name again. A name that is already a folder in `sites` (a site or a static site) is refused.
 - **Clone site** (in a site's **⋯** menu) copies a site's files and database under a new name and port, for example to test a plugin update on a copy. The original is only read.
@@ -114,7 +115,7 @@ The tray icon starts and stops the stack, opens phpMyAdmin and the inbox, and sh
 - **Clean up database** (in a site's **⋯** menu) removes WordPress's leftovers from that site: revisions beyond the latest 3 per post (or 0, 1, 5, 10), auto-drafts, trashed posts and comments, spam, orphaned post, comment and term data, and expired transients. It can then optimize the tables, rebuilding them at their real size (deleting rows alone doesn't shrink MySQL's files).
   - The dialog counts each item first; nothing is removed until you confirm.
   - A backup always runs first, into `sites\<site>\sql\`, and nothing is cleaned if it fails.
-  - Only WordPress's own leftovers are touched: plugin tables, settings, users and unexpired transients never are. Each item is all or nothing, and an optimized table is swapped in only when its rebuild is complete.
+  - Only WordPress's own leftovers are touched: plugin tables, settings, users and unexpired transients never are. In a multisite, every site of the network is cleaned. Each item is all or nothing, and an optimized table is swapped in only when its rebuild is complete.
 - **Backups:** databases are backed up when you stop the stack (or ask each time, set in **Settings**), and on demand per site. They go to `sites\<site>\sql\`, keeping the latest 5 of each site (2 to 100, set in **Settings > Stack**).
 - **Restore database** (Backups card or **⋯** menu) puts one of a site's backups back, and can back up the current database first. The backup is loaded completely before it takes the site's place, so a broken one changes nothing.
 - **Reset site** (**⋯** menu) gives a site a fresh WordPress database, with its title, address, first administrator and files kept, and the current theme and plugins activated again. **Advanced** can delete only transients, theme options or custom tables, and plugins, themes or uploads, for good or into the site's `recycle` folder. Multisite isn't supported.

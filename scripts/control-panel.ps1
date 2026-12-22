@@ -29,6 +29,7 @@ $script:sites       = @()
 . (Join-Path $PSScriptRoot 'cp-core.ps1')
 . (Join-Path $PSScriptRoot 'cp-stack.ps1')
 . (Join-Path $PSScriptRoot 'cp-sites.ps1')
+. (Join-Path $PSScriptRoot 'cp-reset.ps1')   # runs the PHP that installs a multisite
 
 function Test-IsSetup {
     (Test-Path (Join-Path $script:BASE 'nginx\nginx.exe')) -and
@@ -352,6 +353,29 @@ $setupTimer.Add_Tick({
     }
 })
 
+# Asks for a new site's name and type. Returns @{ name; type }, or $null when cancelled.
+function New-SiteDialog {
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = 'New site'; $dlg.ClientSize = New-Object System.Drawing.Size(360, 196)
+    $dlg.FormBorderStyle = 'FixedDialog'; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false; $dlg.StartPosition = 'CenterParent'
+    $l1 = New-Object System.Windows.Forms.Label;    $l1.Text = 'Site name (e.g. myshop):'; $l1.SetBounds(16, 14, 328, 18)
+    $txt = New-Object System.Windows.Forms.TextBox; $txt.Name = 'site'; $txt.SetBounds(16, 34, 328, 24)
+    $l2 = New-Object System.Windows.Forms.Label;    $l2.Text = 'Site type:'; $l2.SetBounds(16, 68, 328, 18)
+    $cmb = New-Object System.Windows.Forms.ComboBox; $cmb.Name = 'type'; $cmb.DropDownStyle = 'DropDownList'; $cmb.SetBounds(16, 88, 328, 24)
+    [void]$cmb.Items.Add('Single site'); [void]$cmb.Items.Add('Multisite'); $cmb.SelectedIndex = 0
+    $note = New-Object System.Windows.Forms.Label;  $note.Name = 'note'; $note.SetBounds(16, 118, 328, 32); $note.ForeColor = [System.Drawing.Color]::Gray
+    $note.Text = 'Subfolder sites, like /shop. WordPress is installed for you: username admin, password admin.'; $note.Visible = $false
+    $cmb.Add_SelectedIndexChanged({ $note.Visible = $cmb.SelectedIndex -eq 1 }.GetNewClosure())
+    $ok = New-Object System.Windows.Forms.Button;   $ok.Name = 'ok'; $ok.Text = 'Create site'; $ok.SetBounds(158, 158, 90, 28); $ok.DialogResult = 'OK'
+    $no = New-Object System.Windows.Forms.Button;   $no.Text = 'Cancel'; $no.SetBounds(254, 158, 90, 28); $no.DialogResult = 'Cancel'
+    $dlg.Controls.AddRange(@($l1, $txt, $l2, $cmb, $note, $ok, $no))
+    $dlg.AcceptButton = $ok; $dlg.CancelButton = $no
+    try {
+        if ($dlg.ShowDialog($form) -ne 'OK' -or -not $txt.Text.Trim()) { return $null }
+        return @{ name = $txt.Text.Trim(); type = $(if ($cmb.SelectedIndex -eq 1) { 'multisite' } else { 'single' }) }
+    } finally { $dlg.Dispose() }
+}
+
 # --- Sites group ---
 $grpSites = New-Object System.Windows.Forms.GroupBox
 $grpSites.Text = 'Sites'
@@ -361,9 +385,11 @@ $form.Controls.Add($grpSites)
 $btnNew = New-Object System.Windows.Forms.Button
 $btnNew.Text = '+ New site'; $btnNew.SetBounds(16, 22, 110, 30)
 $btnNew.Add_Click({
-    $name = [Microsoft.VisualBasic.Interaction]::InputBox('Enter new site name (e.g. myshop):', 'New site', '')
-    if ([string]::IsNullOrWhiteSpace($name)) { Write-Log 'New site cancelled.' 'warn'; return }
-    Invoke-NewSite $name.Trim()
+    $new = New-SiteDialog
+    if (-not $new) { Write-Log 'New site cancelled.' 'warn'; return }
+    if ($new.name -notmatch '^[a-zA-Z0-9_-]+$') { Write-Log 'New site FAILED - use letters, numbers, - or _ in the name.' 'err'; return }
+    # A network is tied to one address: the one picked under "Open links on".
+    Invoke-NewSite $(if ($new.type -eq 'multisite') { "$($new.name)|multisite|$($cmbHost.SelectedItem)" } else { $new.name })
     Build-SiteRows
 })
 $grpSites.Controls.Add($btnNew)

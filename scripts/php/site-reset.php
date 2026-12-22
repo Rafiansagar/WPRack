@@ -1,5 +1,5 @@
 <?php
-// WPRack: the database side of Restore, Import and Reset site (run by
+// WPRack: the database side of Restore, Import, Reset site and new multisites (run by
 // scripts\cp-reset.ps1 with php.exe, never through a website).
 //
 //   prepare  <dump .sql> <out.sql>
@@ -14,6 +14,9 @@
 //   activate <public folder> <plugin file>
 //   parts    <port> <db> <prefix> <items> <theme to switch to, or ->
 //            items: transients,mods,plugins,tables-empty,tables-drop
+//   network  <public folder> <host:port> <title>
+//            installs WordPress (admin / admin) and turns it into a multisite
+//            network of subfolder sites; wp-config.php's lines are the caller's
 //
 // The last line on success is "RESULT <json>". Anything else is a failure.
 if (PHP_SAPI !== 'cli') {
@@ -66,7 +69,7 @@ function wprack_set_option($c, $prefix, $name, $value) {
 }
 
 $wprack_mode = $argv[1] ?? '';
-$wprack_need = array('prepare' => 4, 'swap' => 6, 'install' => 8, 'activate' => 4, 'parts' => 7);
+$wprack_need = array('prepare' => 4, 'swap' => 6, 'install' => 8, 'activate' => 4, 'parts' => 7, 'network' => 5);
 if (!isset($wprack_need[$wprack_mode]) || $argc < $wprack_need[$wprack_mode]) wprack_fail('site-reset.php: wrong arguments');
 
 // ---- prepare -----------------------------------------------------------------
@@ -190,7 +193,7 @@ if ($wprack_mode === 'parts') {
     wprack_done($res);
 }
 
-// ---- install and activate: WordPress itself is loaded, at the top level ----------
+// ---- network, install and activate: WordPress itself is loaded, at the top level ----------
 if ($wprack_mode === 'activate') {
     list(, , $wprack_public, $wprack_plugin) = $argv;
     $_SERVER['HTTP_HOST'] = 'localhost';
@@ -207,6 +210,32 @@ if ($wprack_mode === 'activate') {
     // "unexpected output" is only printed text: the plugin is active.
     if (is_wp_error($wprack_r) && $wprack_r->get_error_code() !== 'unexpected_output') wprack_fail($wprack_r->get_error_message());
     wprack_done(array('active' => is_plugin_active($wprack_plugin)));
+}
+
+if ($wprack_mode === 'network') {
+    list(, , $wprack_public, $wprack_domain, $wprack_title) = $argv;
+    define('WP_INSTALLING', true);
+    define('WP_INSTALLING_NETWORK', true);
+    define('WP_SITEURL', 'http://' . $wprack_domain);
+    $_SERVER['HTTP_HOST'] = $wprack_domain;
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['REQUEST_URI'] = $_SERVER['PHP_SELF'] = '/wp-admin/install.php';
+    chdir($wprack_public);
+    require $wprack_public . '/wp-load.php';
+    if (is_blog_installed()) wprack_fail('WordPress is already installed there');
+    add_filter('pre_http_request', function () { return new WP_Error('wprack', 'no network during an install'); });
+    add_filter('pre_wp_mail', '__return_true');
+    require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+    $wprack_email = 'admin@example.com';
+    $wprack_r = wp_install($wprack_title, 'admin', $wprack_email, true, '', 'admin');
+    if (empty($wprack_r['user_id']) || !empty($wpdb->last_error)) wprack_fail('WordPress could not be installed. ' . $wpdb->last_error);
+    // As wp-admin/network.php does it.
+    foreach ($wpdb->tables('ms_global') as $wprack_k => $wprack_v) $wpdb->$wprack_k = $wprack_v;
+    install_network();
+    $wprack_r = populate_network(1, $wprack_domain, $wprack_email, $wprack_title . ' Sites', '/', false);
+    if (is_wp_error($wprack_r)) wprack_fail($wprack_r->get_error_message());
+    if (!$wpdb->get_var("SELECT COUNT(*) FROM $wpdb->blogs") || !$wpdb->get_var("SELECT COUNT(*) FROM $wpdb->sitemeta WHERE meta_key = 'site_admins'")) wprack_fail('the network was not created completely. ' . $wpdb->last_error);
+    wprack_done(array('user' => 'admin'));
 }
 
 list(, , $wprack_port, $wprack_live, $wprack_new, $wprack_prefix, $wprack_public, $wprack_theme) = $argv;

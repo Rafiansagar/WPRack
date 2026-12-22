@@ -17,7 +17,8 @@
 //   spam        comments marked as spam, with their meta
 //   orphans     post, comment and term meta whose post, comment or term is gone
 //   transients  expired transients (the cache entries WordPress itself would drop)
-// Plugin tables, settings, users and unexpired transients are never touched.
+// In a multisite network that is done for every site in it, and for the network's
+// own expired transients. Plugin tables, settings, users and unexpired transients are never touched.
 // Each item runs in its own transaction. Optimizing rebuilds a table as a new
 // copy and swaps it in only when complete, so a failure leaves the old one.
 // Reports "progress <done> <of> <what>" on stderr; prints one JSON line on stdout.
@@ -48,36 +49,62 @@ $c->query("SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO'");
 // information_schema otherwise answers table sizes from a cache up to a day old.
 $c->query('SET SESSION information_schema_stats_expiry = 0');
 
-$t = function ($name) use ($prefix) { return '`' . $prefix . $name . '`'; };
-$has = function ($name) use ($c, $prefix) {
+// $prefix changes while a network's sites are gone through (see $each), so it is used by reference.
+$t = function ($name) use (&$prefix) { return '`' . $prefix . $name . '`'; };
+$has = function ($name) use ($c, &$prefix) {
     $r = $c->query("SHOW TABLES LIKE '" . $c->real_escape_string(addcslashes($prefix . $name, '%_\\')) . "'");
     return $r->num_rows > 0;
 };
 foreach (array('posts', 'postmeta', 'comments', 'commentmeta', 'options') as $need) {
     if (!$has($need)) { fwrite(STDERR, "no {$prefix}{$need} table: not a WordPress database with prefix '$prefix'\n"); exit(3); }
 }
-$hasTerms = $has('terms') && $has('termmeta');
 $one = function ($sql) use ($c) { $r = $c->query($sql)->fetch_row(); return (int) $r[0]; };
 $ids = function ($sql) use ($c) { return array_map('intval', array_column($c->query($sql)->fetch_all(), 0)); };
+
+// The table prefix of every site in the database: one, or a multisite network's (wp_, wp_2_, wp_3_...).
+$main = $prefix;
+$prefixes = array($main);
+$network = $has('blogs') && $has('site') && $has('sitemeta');
+if ($network) {
+    foreach ($ids("SELECT blog_id FROM {$t('blogs')} WHERE blog_id > 1 ORDER BY blog_id") as $blog) {
+        $prefix = $main . $blog . '_';
+        $all = true;
+        foreach (array('posts', 'postmeta', 'comments', 'commentmeta', 'options', 'term_relationships') as $need) $all = $all && $has($need);
+        if ($all) $prefixes[] = $prefix;
+        $prefix = $main;
+    }
+}
 
 // The posts / comments each item would remove.
 $revisionSql = function ($keep) use ($t) {
     return "SELECT ID FROM (SELECT ID, ROW_NUMBER() OVER (PARTITION BY post_parent ORDER BY post_date DESC, ID DESC) AS n
             FROM {$t('posts')} WHERE post_type = 'revision') r WHERE n > $keep";
 };
-$sets = array(
-    'autodrafts' => "SELECT ID FROM {$t('posts')} WHERE post_status = 'auto-draft'",
-    'trashPosts' => "SELECT ID FROM {$t('posts')} WHERE post_status = 'trash'",
-    'trashComments' => "SELECT comment_ID FROM {$t('comments')} WHERE comment_approved = 'trash'",
-    'spam' => "SELECT comment_ID FROM {$t('comments')} WHERE comment_approved = 'spam'",
-);
-$orphanSql = array(
-    'postmeta' => "FROM {$t('postmeta')} m LEFT JOIN {$t('posts')} p ON p.ID = m.post_id WHERE p.ID IS NULL",
-    'commentmeta' => "FROM {$t('commentmeta')} m LEFT JOIN {$t('comments')} c ON c.comment_ID = m.comment_id WHERE c.comment_ID IS NULL",
-);
-if ($hasTerms) $orphanSql['termmeta'] = "FROM {$t('termmeta')} m LEFT JOIN {$t('terms')} x ON x.term_id = m.term_id WHERE x.term_id IS NULL";
 $now = time();
-$expiredSql = "SELECT option_name FROM {$t('options')} WHERE (option_name LIKE '\\_transient\\_timeout\\_%' OR option_name LIKE '\\_site\\_transient\\_timeout\\_%') AND option_value REGEXP '^[0-9]+$' AND CAST(option_value AS UNSIGNED) < $now";
+$build = function () use ($t, $has, $now, &$sets, &$orphanSql, &$expiredSql) {
+    $sets = array(
+        'autodrafts' => "SELECT ID FROM {$t('posts')} WHERE post_status = 'auto-draft'",
+        'trashPosts' => "SELECT ID FROM {$t('posts')} WHERE post_status = 'trash'",
+        'trashComments' => "SELECT comment_ID FROM {$t('comments')} WHERE comment_approved = 'trash'",
+        'spam' => "SELECT comment_ID FROM {$t('comments')} WHERE comment_approved = 'spam'",
+    );
+    $orphanSql = array(
+        'postmeta' => "FROM {$t('postmeta')} m LEFT JOIN {$t('posts')} p ON p.ID = m.post_id WHERE p.ID IS NULL",
+        'commentmeta' => "FROM {$t('commentmeta')} m LEFT JOIN {$t('comments')} c ON c.comment_ID = m.comment_id WHERE c.comment_ID IS NULL",
+    );
+    if ($has('terms') && $has('termmeta')) $orphanSql['termmeta'] = "FROM {$t('termmeta')} m LEFT JOIN {$t('terms')} x ON x.term_id = m.term_id WHERE x.term_id IS NULL";
+    $expiredSql = "SELECT option_name FROM {$t('options')} WHERE (option_name LIKE '\\_transient\\_timeout\\_%' OR option_name LIKE '\\_site\\_transient\\_timeout\\_%') AND option_value REGEXP '^[0-9]+$' AND CAST(option_value AS UNSIGNED) < $now";
+};
+// Runs $fn for each site, with $prefix and the queries above set to it; returns the sum.
+$each = function ($fn) use (&$prefix, $main, $prefixes, $build) {
+    $n = 0;
+    foreach ($prefixes as $prefix) { $build(); $n += $fn(); }
+    $prefix = $main;
+    $build();
+    return $n;
+};
+$build();
+$netExpiredSql = "SELECT meta_id, site_id, meta_key FROM {$t('sitemeta')} WHERE meta_key LIKE '\\_site\\_transient\\_timeout\\_%' AND meta_value REGEXP '^[0-9]+$' AND CAST(meta_value AS UNSIGNED) < $now";
 
 // Table files: their size on disk and how much of it is data.
 $tableSizes = function () use ($c, $db) {
@@ -91,20 +118,22 @@ $tableSizes = function () use ($c, $db) {
 };
 
 if ($mode === 'count') {
-    $c->query('ANALYZE TABLE ' . $t('posts') . ', ' . $t('postmeta') . ', ' . $t('comments') . ', ' . $t('options'));
+    $count = function ($what) use ($each, $one, &$sets) { return $each(function () use ($what, $one, &$sets) { return $one("SELECT COUNT(*) FROM ({$sets[$what]}) x"); }); };
+    $each(function () use ($c, $t) { $c->query('ANALYZE TABLE ' . $t('posts') . ', ' . $t('postmeta') . ', ' . $t('comments') . ', ' . $t('options')); return 0; });
     $rev = array();
-    foreach (array(0, 1, 3, 5, 10) as $k) $rev[(string) $k] = $one('SELECT COUNT(*) FROM (' . $revisionSql($k) . ') x');
-    $orphans = 0;
-    foreach ($orphanSql as $sql) $orphans += $one("SELECT COUNT(*) $sql");
+    foreach (array(0, 1, 3, 5, 10) as $k) $rev[(string) $k] = $each(function () use ($one, $revisionSql, $k) { return $one('SELECT COUNT(*) FROM (' . $revisionSql($k) . ') x'); });
+    $orphans = $each(function () use ($one, &$orphanSql) { $n = 0; foreach ($orphanSql as $sql) $n += $one("SELECT COUNT(*) $sql"); return $n; });
+    $transients = $each(function () use ($one, &$expiredSql) { return $one("SELECT COUNT(*) FROM ($expiredSql) x"); });
+    if ($network) $transients += $one("SELECT COUNT(*) FROM ($netExpiredSql) x");
     $reclaim = 0;
     foreach ($tableSizes() as $s) $reclaim += $s['free'];
     echo json_encode(array(
         'revisions'  => $rev,
-        'autodrafts' => $one("SELECT COUNT(*) FROM ({$sets['autodrafts']}) x"),
-        'trash'      => $one("SELECT COUNT(*) FROM ({$sets['trashPosts']}) x") + $one("SELECT COUNT(*) FROM ({$sets['trashComments']}) x"),
-        'spam'       => $one("SELECT COUNT(*) FROM ({$sets['spam']}) x"),
+        'autodrafts' => $count('autodrafts'),
+        'trash'      => $count('trashPosts') + $count('trashComments'),
+        'spam'       => $count('spam'),
         'orphans'    => $orphans,
-        'transients' => $one("SELECT COUNT(*) FROM ($expiredSql) x"),
+        'transients' => $transients,
         'reclaim'    => $reclaim,
     )), "\n";
     exit(0);
@@ -118,7 +147,7 @@ $step = 0;
 $c->autocommit(false);
 
 // Deletes posts and everything hanging off them: meta, term links, comments and their meta.
-$deletePosts = function (array $list) use ($c, $t, $hasTerms) {
+$deletePosts = function (array $list) use ($c, $t) {
     $n = 0;
     foreach (array_chunk($list, 500) as $chunk) {
         $in = implode(',', $chunk);
@@ -157,30 +186,37 @@ if (!$has('term_relationships')) {
 foreach ($items as $item) {
     fwrite(STDERR, 'progress ' . $step++ . ' ' . $steps . ' ' . $item . "\n");
     try {
-        switch ($item) {
-            case 'revisions':  $removed[$item] = $deletePosts($ids($revisionSql($keep))); break;
-            case 'autodrafts': $removed[$item] = $deletePosts($ids($sets['autodrafts'])); break;
-            case 'trash':      $removed[$item] = $deletePosts($ids($sets['trashPosts'])) + $deleteComments($ids($sets['trashComments'])); break;
-            case 'spam':       $removed[$item] = $deleteComments($ids($sets['spam'])); break;
-            case 'orphans':
-                $n = 0;
-                foreach ($orphanSql as $sql) { $c->query("DELETE m $sql"); $n += $c->affected_rows; }
-                $removed[$item] = $n;
-                break;
-            case 'transients':
-                $n = 0;
-                $names = array_column($c->query($expiredSql)->fetch_all(), 0);
-                foreach (array_chunk($names, 500) as $chunk) {
-                    $list = array();
-                    foreach ($chunk as $timeout) {
-                        $list[] = "'" . $c->real_escape_string($timeout) . "'";
-                        $list[] = "'" . $c->real_escape_string(str_replace('_transient_timeout_', '_transient_', $timeout)) . "'";
+        $removed[$item] = $each(function () use ($item, $c, $t, $ids, $keep, $revisionSql, $deletePosts, $deleteComments, &$sets, &$orphanSql, &$expiredSql) {
+            switch ($item) {
+                case 'revisions':  return $deletePosts($ids($revisionSql($keep)));
+                case 'autodrafts': return $deletePosts($ids($sets['autodrafts']));
+                case 'trash':      return $deletePosts($ids($sets['trashPosts'])) + $deleteComments($ids($sets['trashComments']));
+                case 'spam':       return $deleteComments($ids($sets['spam']));
+                case 'orphans':
+                    $n = 0;
+                    foreach ($orphanSql as $sql) { $c->query("DELETE m $sql"); $n += $c->affected_rows; }
+                    return $n;
+                case 'transients':
+                    $n = 0;
+                    $names = array_column($c->query($expiredSql)->fetch_all(), 0);
+                    foreach (array_chunk($names, 500) as $chunk) {
+                        $list = array();
+                        foreach ($chunk as $timeout) {
+                            $list[] = "'" . $c->real_escape_string($timeout) . "'";
+                            $list[] = "'" . $c->real_escape_string(str_replace('_transient_timeout_', '_transient_', $timeout)) . "'";
+                        }
+                        $c->query("DELETE FROM {$t('options')} WHERE option_name IN (" . implode(',', $list) . ')');
+                        $n += $c->affected_rows;
                     }
-                    $c->query("DELETE FROM {$t('options')} WHERE option_name IN (" . implode(',', $list) . ')');
-                    $n += $c->affected_rows;
-                }
-                $removed[$item] = $n;
-                break;
+                    return $n;
+            }
+        });
+        if ($item === 'transients' && $network) {
+            foreach ($c->query($netExpiredSql)->fetch_all(MYSQLI_ASSOC) as $r) {
+                $keys = array($r['meta_key'], str_replace('_transient_timeout_', '_transient_', $r['meta_key']));
+                $c->query("DELETE FROM {$t('sitemeta')} WHERE site_id = " . (int) $r['site_id'] . " AND meta_key IN ('" . implode("','", array_map(array($c, 'real_escape_string'), $keys)) . "')");
+                $removed[$item] += $c->affected_rows;
+            }
         }
         $c->commit();
     } catch (Exception $e) {

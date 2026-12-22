@@ -15,6 +15,16 @@ $out += "    server_name localhost $localIp;`n`n"
 $out += "    root `"$Base/sites/$SiteName/public`";`n"
 $out += "    access_log  off;`n"
 $out += "    error_log   `"$Base/logs/nginx/$SiteName-error.log`" warn;`n`n"
+# A multisite network: its sites are subfolders that exist only in WordPress, so
+# /shop/wp-admin/... and /shop/wp-content/... are served from the real folders.
+$cfg = "$Base/sites/$SiteName/public/wp-config.php"
+if ((Test-Path -LiteralPath $cfg) -and [System.IO.File]::ReadAllText($cfg) -match "(?mi)^\s*define\s*\(\s*['""]MULTISITE['""]\s*,\s*true") {
+    $out += "    if (!-e `$request_filename) {`n"
+    $out += "        rewrite /wp-admin`$ `$scheme://`$http_host`$uri/ permanent;`n"
+    $out += "        rewrite ^(/[^/]+)?(/wp-.*) `$2 last;`n"
+    $out += "        rewrite ^(/[^/]+)?(/.*\.php)`$ `$2 last;`n"
+    $out += "    }`n`n"
+}
 $out += "    include `"$Base/config/nginx/snippets/wordpress-common.conf`";`n"
 $out += "}`n"
 $confDir = "$Base\config\nginx"

@@ -134,7 +134,24 @@ function Get-WordPressZip {
     throw 'WordPress download failed 3 times. Check the internet connection and try again.'
 }
 
-function Invoke-NewSite([string]$name) {
+# WordPress installed as a network of subfolder sites at $domain (host:port), user admin,
+# password admin. Done here because WordPress's own Network Setup refuses an address with a port.
+function Install-Network([string]$name, [string]$domain) {
+    $pub = Join-Path $script:SitesDir "$name\public"
+    Invoke-SitePhp @('network', $pub, $domain, $name) | Out-Null
+    $cfg   = Join-Path $pub 'wp-config.php'
+    $lines = @("define( 'MULTISITE', true );", "define( 'SUBDOMAIN_INSTALL', false );", "define( 'DOMAIN_CURRENT_SITE', '$domain' );",
+               "define( 'PATH_CURRENT_SITE', '/' );", "define( 'SITE_ID_CURRENT_SITE', 1 );", "define( 'BLOG_ID_CURRENT_SITE', 1 );", '')
+    $txt = [IO.File]::ReadAllText($cfg)
+    $at  = $txt.IndexOf("/* That's all, stop editing!")
+    if ($at -lt 0) { throw 'wp-config.php has no "stop editing" line.' }
+    [IO.File]::WriteAllText($cfg, $txt.Insert($at, ($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))
+}
+
+# $arg: "<name>", or "<name>|multisite|<host>" for a network
+function Invoke-NewSite([string]$arg) {
+    $name, $type, $siteHost = $arg -split '\|'
+    $multi = $type -eq 'multisite'
     if ($name -notmatch '^[a-zA-Z0-9_-]+$') { Write-Log "New site FAILED - invalid name (use letters, numbers, - or _)." 'err'; return }
     $siteDir   = Join-Path $script:SitesDir $name
     $publicDir = Join-Path $siteDir 'public'
@@ -152,6 +169,10 @@ function Invoke-NewSite([string]$name) {
     # What was already there, so a failed run removes only what it made itself.
     $mysql = @('--protocol=TCP', '--host=127.0.0.1', '--port=3307', '-u', 'root', '-N', '-e')
     $dbExisted = [bool]("$(& $script:MysqlExe @mysql "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '$name'" 2>$null)".Trim())
+
+    if ($multi -and $dbExisted -and "$(& $script:MysqlExe @mysql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$name'" 2>$null)".Trim() -ne '0') {
+        Write-Log "New site FAILED - a database named '$name' already has tables. Choose another name." 'err'; return
+    }
 
     # 1) database
     $sql = 'CREATE DATABASE IF NOT EXISTS `' + $name + '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;'
@@ -206,18 +227,37 @@ function Invoke-NewSite([string]$name) {
         Write-Log '  wp-config.php created.' ; Flush-UI
     } catch { Write-Log "New site - wp-config step failed: $($_.Exception.Message)" 'warn' }
 
+    # 3b) multisite: install WordPress and its network
+    if ($multi) {
+        Write-Log '  Installing the network...' ; Flush-UI
+        try { Install-Network $name "$siteHost`:$port" }
+        catch {
+            Write-Log "New site FAILED - the network could not be installed: $($_.Exception.Message)" 'err'
+            # The folder is new in this run, and the database was new or empty.
+            Remove-Item -LiteralPath $siteDir -Recurse -Force -ErrorAction SilentlyContinue
+            & $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -e ('DROP DATABASE IF EXISTS `' + $name + '`') 2>$null | Out-Null
+            if (Test-Path -LiteralPath $siteDir) { Write-Log "  Could not remove $siteDir - delete it, then try '$name' again." 'warn' }
+            else { Write-Log "  Cleaned up, so you can try '$name' again." 'ok' }
+            return
+        }
+    }
+
     # 4) nginx vhost (REUSE scripts/*.ps1) + ports + reload
     Write-Log '  Creating nginx config...' ; Flush-UI
     Invoke-Helper 'create-nginx-conf.ps1' @{ SiteName = $name; Port = "$port"; Base = $script:BASE } | Out-Null
     Set-Content -LiteralPath $script:PortsFile -Value $port
     if (Test-Proc 'nginx') { Invoke-NginxReload | Out-Null }
 
-    Write-Log "Site '$name' created -> http://localhost:$port" 'ok'
+    if ($multi) { Write-Log "Multisite '$name' created -> http://$siteHost`:$port (username admin, password admin)" 'ok' }
+    else { Write-Log "Site '$name' created -> http://localhost:$port" 'ok' }
 }
 
 # ---- Clone a site (files + database + vhost, addresses updated) -------------
 # Folders never copied: caches that hold the old addresses and rebuild themselves.
 $script:CloneSkipDirs = @('wp-content\cache', 'wp-content\uploads\elementor\css')
+
+# wp-config.php of a multisite network.
+$script:MultisiteRx = "(?mi)^\s*define\s*\(\s*['""]MULTISITE['""]\s*,\s*true"
 
 # The database a site's wp-config.php uses (its own name when it can't be read).
 function Get-SiteDbName([string]$name) {
@@ -361,6 +401,23 @@ function Read-SharedText([string]$path) {
     } catch { return '' }
 }
 
+# A multisite network also keeps its address without "//": in wp-config.php and in
+# the blogs and site tables. Does nothing for a single site.
+function Update-NetworkDomain([string]$dst, [string]$prefix, [string]$oldPort, [string]$newPort, $hosts) {
+    $cfg = Join-Path $script:SitesDir "$dst\public\wp-config.php"
+    $txt = [IO.File]::ReadAllText($cfg)
+    if ($txt -notmatch $script:MultisiteRx) { return }
+    foreach ($h in @($hosts.Keys)) {
+        $from = "$h`:$oldPort"; $to = "$($hosts[$h]):$newPort"
+        $txt = [regex]::Replace($txt, "(define\(\s*['""]DOMAIN_CURRENT_SITE['""]\s*,\s*['""])$([regex]::Escape($from))(['""])", "`${1}$to`${2}")
+        foreach ($t in 'blogs', 'site') {
+            & $script:MysqlExe --protocol=TCP --host=127.0.0.1 --port=3307 -u root -e "UPDATE ``$dst``.``$prefix$t`` SET domain = '$to' WHERE domain = '$from'" 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "updating the network's address failed." }
+        }
+    }
+    [IO.File]::WriteAllText($cfg, $txt, (New-Object Text.UTF8Encoding $false))
+}
+
 # A copied or imported site's database: its addresses (host:old port -> host:new port)
 # and the folder paths in it, serialized data kept intact. $hosts maps each host name
 # to the one it becomes; the host in the site's own address is added to it.
@@ -406,6 +463,7 @@ function Update-CopiedAddresses([string]$dst, [string]$prefix, [string]$oldBase,
     $res = $null
     foreach ($l in @($out)) { if ("$l" -match '^\{"tables"') { $res = "$l" | ConvertFrom-Json } }
     if ($phpExit -ne 0 -or -not $res) { throw "updating the addresses failed: $(("$out" -replace '\s+', ' ').Trim())" }
+    Update-NetworkDomain $dst $prefix $oldPort $newPort $hosts
     return $res
 }
 

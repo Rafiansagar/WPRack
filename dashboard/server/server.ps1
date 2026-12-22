@@ -260,7 +260,7 @@ function Get-NewSiteProgress([string]$name) {
 function Start-Op([string]$action, [string]$arg = '') {
     if ($shared.Busy) { return $false }
     $shared.Busy = $action
-    $script:opArg = $arg
+    $script:opArg = if ($action -eq 'new-site') { ($arg -split '\|')[0] } else { $arg }   # shown as the site's name
     if ($action -eq 'new-site') { $script:wpZipSize = Get-RemoteSize 'https://wordpress.org/latest.zip' }
     $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
     $iss.ExecutionPolicy = 'Bypass'
@@ -1416,9 +1416,13 @@ function Handle-Request($ctx) {
             return
         }
         '^POST /api/sites$' {
-            $name = "$((Read-Body $req).name)".Trim()
+            $b = Read-Body $req
+            $name = "$($b.name)".Trim()
             if ($name -notmatch '^[a-zA-Z0-9_-]+$') { Send-Error $ctx 400 'Use letters, numbers, - or _ in the site name.'; return }
-            Send-Started $ctx 'new-site' $name
+            $type = if ($b.type) { "$($b.type)" } else { 'single' }
+            if ($type -notin 'single', 'multisite') { Send-Error $ctx 400 'The site type is single or multisite.'; return }
+            $siteHost = if ($hosts -contains "$($b.host)") { "$($b.host)" } else { 'localhost' }
+            Send-Started $ctx 'new-site' $(if ($type -eq 'multisite') { "$name|multisite|$siteHost" } else { $name })
             return
         }
         '^GET /api/sites/([^/]+)/info$' {

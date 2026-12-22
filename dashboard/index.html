@@ -707,6 +707,8 @@
     <h3>New site</h3>
     <p>Downloads the latest WordPress into sites\, creates its database and wp-config.php, and serves it on the next free port. MySQL must be running.</p>
     <label>Site name<input name="site" required pattern="[a-zA-Z0-9_\-]+" placeholder="myshop" autocomplete="off" title="Letters, numbers, - or _"></label>
+    <label>Site type<select name="type"><option value="single" selected>Single site</option><option value="multisite">Multisite</option></select></label>
+    <p class="note" id="newMultiNote" hidden>A network whose sites are subfolders, like <code>/shop</code>. WordPress is installed for you: log in with username <code>admin</code>, password <code>admin</code>.</p>
     <div class="foot">
       <button class="btn quiet" value="cancel" formnovalidate>Cancel</button>
       <button class="btn primary" value="ok">Create site</button>
@@ -1195,8 +1197,11 @@
   }
   function openNewSite() {
     const d = $('#newDlg'), f = d.querySelector('form');
-    f.reset(); d.returnValue = ''; d.showModal();
-    d.addEventListener('close', () => { if (d.returnValue === 'ok') act('POST', '/api/sites', { name: f.site.value.trim() }); }, { once: true });
+    const note = () => { $('#newMultiNote').hidden = f.type.value !== 'multisite'; };
+    f.reset(); f.type.onchange = note; note();
+    d.returnValue = ''; d.showModal();
+    // A network is tied to one address, so it gets the host the dashboard's links use.
+    d.addEventListener('close', () => { if (d.returnValue === 'ok') act('POST', '/api/sites', { name: f.site.value.trim(), type: f.type.value, host: host() }); }, { once: true });
   }
   function askMailToggle() {
     const s = st(); if (!s?.mail) return;
