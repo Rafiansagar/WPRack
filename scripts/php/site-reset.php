@@ -14,8 +14,8 @@
 //   activate <public folder> <plugin file>
 //   parts    <port> <db> <prefix> <items> <theme to switch to, or ->
 //            items: transients,mods,plugins,tables-empty,tables-drop
-//   network  <public folder> <host:port> <title>
-//            installs WordPress (admin / admin) and turns it into a multisite
+//   network  <public folder> <host:port> <title> <username> <password> (both base64)
+//            installs WordPress with that super admin and turns it into a multisite
 //            network of subfolder sites; wp-config.php's lines are the caller's
 //
 // The last line on success is "RESULT <json>". Anything else is a failure.
@@ -69,7 +69,7 @@ function wprack_set_option($c, $prefix, $name, $value) {
 }
 
 $wprack_mode = $argv[1] ?? '';
-$wprack_need = array('prepare' => 4, 'swap' => 6, 'install' => 8, 'activate' => 4, 'parts' => 7, 'network' => 5);
+$wprack_need = array('prepare' => 4, 'swap' => 6, 'install' => 8, 'activate' => 4, 'parts' => 7, 'network' => 7);
 if (!isset($wprack_need[$wprack_mode]) || $argc < $wprack_need[$wprack_mode]) wprack_fail('site-reset.php: wrong arguments');
 
 // ---- prepare -----------------------------------------------------------------
@@ -213,7 +213,10 @@ if ($wprack_mode === 'activate') {
 }
 
 if ($wprack_mode === 'network') {
-    list(, , $wprack_public, $wprack_domain, $wprack_title) = $argv;
+    list(, , $wprack_public, $wprack_domain, $wprack_title, $wprack_login, $wprack_pass) = $argv;
+    $wprack_login = (string) base64_decode($wprack_login, true);
+    $wprack_pass = (string) base64_decode($wprack_pass, true);
+    if ($wprack_login === '' || $wprack_pass === '') wprack_fail('the username or password is missing');
     define('WP_INSTALLING', true);
     define('WP_INSTALLING_NETWORK', true);
     define('WP_SITEURL', 'http://' . $wprack_domain);
@@ -227,7 +230,7 @@ if ($wprack_mode === 'network') {
     add_filter('pre_wp_mail', '__return_true');
     require_once ABSPATH . 'wp-admin/includes/upgrade.php';
     $wprack_email = 'admin@example.com';
-    $wprack_r = wp_install($wprack_title, 'admin', $wprack_email, true, '', 'admin');
+    $wprack_r = wp_install($wprack_title, $wprack_login, $wprack_email, true, '', wp_slash($wprack_pass));   // slashed, as wp-admin/install.php passes it
     if (empty($wprack_r['user_id']) || !empty($wpdb->last_error)) wprack_fail('WordPress could not be installed. ' . $wpdb->last_error);
     // As wp-admin/network.php does it.
     foreach ($wpdb->tables('ms_global') as $wprack_k => $wprack_v) $wpdb->$wprack_k = $wprack_v;
@@ -235,7 +238,7 @@ if ($wprack_mode === 'network') {
     $wprack_r = populate_network(1, $wprack_domain, $wprack_email, $wprack_title . ' Sites', '/', false);
     if (is_wp_error($wprack_r)) wprack_fail($wprack_r->get_error_message());
     if (!$wpdb->get_var("SELECT COUNT(*) FROM $wpdb->blogs") || !$wpdb->get_var("SELECT COUNT(*) FROM $wpdb->sitemeta WHERE meta_key = 'site_admins'")) wprack_fail('the network was not created completely. ' . $wpdb->last_error);
-    wprack_done(array('user' => 'admin'));
+    wprack_done(array('user' => $wprack_login));
 }
 
 list(, , $wprack_port, $wprack_live, $wprack_new, $wprack_prefix, $wprack_public, $wprack_theme) = $argv;

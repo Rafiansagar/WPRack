@@ -134,11 +134,24 @@ function Get-WordPressZip {
     throw 'WordPress download failed 3 times. Check the internet connection and try again.'
 }
 
-# WordPress installed as a network of subfolder sites at $domain (host:port), user admin,
-# password admin. Done here because WordPress's own Network Setup refuses an address with a port.
-function Install-Network([string]$name, [string]$domain) {
+# What is wrong with a new network's login, or '' when it is fine.
+function Test-NetworkLogin([string]$user, [string]$pass) {
+    if ($user -notmatch '^[a-zA-Z0-9_.@-]{1,60}\z') { return 'Use letters, numbers, _ . @ or - in the username, up to 60.' }
+    if (-not $pass -or $pass -ne $pass.Trim() -or $pass -match '[\x00-\x1f]') { return 'Enter a password that does not start or end with a space.' }
+    return ''
+}
+
+# Invoke-NewSite's argument for a network. The login is base64, so a | in it is safe.
+function Get-NetworkArg([string]$name, [string]$siteHost, [string]$user, [string]$pass) {
+    $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s)) }
+    return "$name|multisite|$siteHost|$(& $b $user)|$(& $b $pass)"
+}
+
+# WordPress installed as a network of subfolder sites at $domain (host:port), with
+# $user and $pass (base64) as its super admin. Done here because WordPress's own Network Setup refuses an address with a port.
+function Install-Network([string]$name, [string]$domain, [string]$user, [string]$pass) {
     $pub = Join-Path $script:SitesDir "$name\public"
-    Invoke-SitePhp @('network', $pub, $domain, $name) | Out-Null
+    Invoke-SitePhp @('network', $pub, $domain, $name, $user, $pass) | Out-Null
     $cfg   = Join-Path $pub 'wp-config.php'
     $lines = @("define( 'MULTISITE', true );", "define( 'SUBDOMAIN_INSTALL', false );", "define( 'DOMAIN_CURRENT_SITE', '$domain' );",
                "define( 'PATH_CURRENT_SITE', '/' );", "define( 'SITE_ID_CURRENT_SITE', 1 );", "define( 'BLOG_ID_CURRENT_SITE', 1 );", '')
@@ -148,9 +161,9 @@ function Install-Network([string]$name, [string]$domain) {
     [IO.File]::WriteAllText($cfg, $txt.Insert($at, ($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding $false))
 }
 
-# $arg: "<name>", or "<name>|multisite|<host>" for a network
+# $arg: "<name>", or Get-NetworkArg's for a network
 function Invoke-NewSite([string]$arg) {
-    $name, $type, $siteHost = $arg -split '\|'
+    $name, $type, $siteHost, $user, $pass = $arg -split '\|'
     $multi = $type -eq 'multisite'
     if ($name -notmatch '^[a-zA-Z0-9_-]+$') { Write-Log "New site FAILED - invalid name (use letters, numbers, - or _)." 'err'; return }
     $siteDir   = Join-Path $script:SitesDir $name
@@ -230,7 +243,7 @@ function Invoke-NewSite([string]$arg) {
     # 3b) multisite: install WordPress and its network
     if ($multi) {
         Write-Log '  Installing the network...' ; Flush-UI
-        try { Install-Network $name "$siteHost`:$port" }
+        try { Install-Network $name "$siteHost`:$port" $user $pass }
         catch {
             Write-Log "New site FAILED - the network could not be installed: $($_.Exception.Message)" 'err'
             # The folder is new in this run, and the database was new or empty.
@@ -248,7 +261,7 @@ function Invoke-NewSite([string]$arg) {
     Set-Content -LiteralPath $script:PortsFile -Value $port
     if (Test-Proc 'nginx') { Invoke-NginxReload | Out-Null }
 
-    if ($multi) { Write-Log "Multisite '$name' created -> http://$siteHost`:$port (username admin, password admin)" 'ok' }
+    if ($multi) { Write-Log "Multisite '$name' created -> http://$siteHost`:$port (username $([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($user))))" 'ok' }
     else { Write-Log "Site '$name' created -> http://localhost:$port" 'ok' }
 }
 

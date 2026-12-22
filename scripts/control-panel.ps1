@@ -353,10 +353,10 @@ $setupTimer.Add_Tick({
     }
 })
 
-# Asks for a new site's name and type. Returns @{ name; type }, or $null when cancelled.
+# Asks for a new site's name, type and (multisite) login. Returns @{ name; type; user; pass }, or $null when cancelled.
 function New-SiteDialog {
     $dlg = New-Object System.Windows.Forms.Form
-    $dlg.Text = 'New site'; $dlg.ClientSize = New-Object System.Drawing.Size(360, 196)
+    $dlg.Text = 'New site'; $dlg.ClientSize = New-Object System.Drawing.Size(360, 250)
     $dlg.FormBorderStyle = 'FixedDialog'; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false; $dlg.StartPosition = 'CenterParent'
     $l1 = New-Object System.Windows.Forms.Label;    $l1.Text = 'Site name (e.g. myshop):'; $l1.SetBounds(16, 14, 328, 18)
     $txt = New-Object System.Windows.Forms.TextBox; $txt.Name = 'site'; $txt.SetBounds(16, 34, 328, 24)
@@ -364,15 +364,21 @@ function New-SiteDialog {
     $cmb = New-Object System.Windows.Forms.ComboBox; $cmb.Name = 'type'; $cmb.DropDownStyle = 'DropDownList'; $cmb.SetBounds(16, 88, 328, 24)
     [void]$cmb.Items.Add('Single site'); [void]$cmb.Items.Add('Multisite'); $cmb.SelectedIndex = 0
     $note = New-Object System.Windows.Forms.Label;  $note.Name = 'note'; $note.SetBounds(16, 118, 328, 32); $note.ForeColor = [System.Drawing.Color]::Gray
-    $note.Text = 'Subfolder sites, like /shop. WordPress is installed for you: username admin, password admin.'; $note.Visible = $false
-    $cmb.Add_SelectedIndexChanged({ $note.Visible = $cmb.SelectedIndex -eq 1 }.GetNewClosure())
-    $ok = New-Object System.Windows.Forms.Button;   $ok.Name = 'ok'; $ok.Text = 'Create site'; $ok.SetBounds(158, 158, 90, 28); $ok.DialogResult = 'OK'
-    $no = New-Object System.Windows.Forms.Button;   $no.Text = 'Cancel'; $no.SetBounds(254, 158, 90, 28); $no.DialogResult = 'Cancel'
-    $dlg.Controls.AddRange(@($l1, $txt, $l2, $cmb, $note, $ok, $no))
+    $note.Text = 'Subfolder sites, like /shop. WordPress is installed for you with this login:'
+    $l3 = New-Object System.Windows.Forms.Label;    $l3.Text = 'Username:'; $l3.SetBounds(16, 154, 158, 18)
+    $usr = New-Object System.Windows.Forms.TextBox; $usr.Name = 'user'; $usr.Text = 'admin'; $usr.SetBounds(16, 174, 158, 24)
+    $l4 = New-Object System.Windows.Forms.Label;    $l4.Text = 'Password:'; $l4.SetBounds(186, 154, 158, 18)
+    $pwd1 = New-Object System.Windows.Forms.TextBox; $pwd1.Name = 'pass'; $pwd1.Text = 'admin'; $pwd1.SetBounds(186, 174, 158, 24)
+    $multi = @($note, $l3, $usr, $l4, $pwd1)
+    foreach ($c in $multi) { $c.Visible = $false }
+    $cmb.Add_SelectedIndexChanged({ foreach ($c in $multi) { $c.Visible = $cmb.SelectedIndex -eq 1 } }.GetNewClosure())
+    $ok = New-Object System.Windows.Forms.Button;   $ok.Name = 'ok'; $ok.Text = 'Create site'; $ok.SetBounds(158, 212, 90, 28); $ok.DialogResult = 'OK'
+    $no = New-Object System.Windows.Forms.Button;   $no.Text = 'Cancel'; $no.SetBounds(254, 212, 90, 28); $no.DialogResult = 'Cancel'
+    $dlg.Controls.AddRange((@($l1, $txt, $l2, $cmb) + $multi + @($ok, $no)))
     $dlg.AcceptButton = $ok; $dlg.CancelButton = $no
     try {
         if ($dlg.ShowDialog($form) -ne 'OK' -or -not $txt.Text.Trim()) { return $null }
-        return @{ name = $txt.Text.Trim(); type = $(if ($cmb.SelectedIndex -eq 1) { 'multisite' } else { 'single' }) }
+        return @{ name = $txt.Text.Trim(); type = $(if ($cmb.SelectedIndex -eq 1) { 'multisite' } else { 'single' }); user = $usr.Text.Trim(); pass = $pwd1.Text }
     } finally { $dlg.Dispose() }
 }
 
@@ -389,7 +395,13 @@ $btnNew.Add_Click({
     if (-not $new) { Write-Log 'New site cancelled.' 'warn'; return }
     if ($new.name -notmatch '^[a-zA-Z0-9_-]+$') { Write-Log 'New site FAILED - use letters, numbers, - or _ in the name.' 'err'; return }
     # A network is tied to one address: the one picked under "Open links on".
-    Invoke-NewSite $(if ($new.type -eq 'multisite') { "$($new.name)|multisite|$($cmbHost.SelectedItem)" } else { $new.name })
+    $siteArg = $new.name
+    if ($new.type -eq 'multisite') {
+        $bad = Test-NetworkLogin $new.user $new.pass
+        if ($bad) { Write-Log "New site FAILED - $bad" 'err'; return }
+        $siteArg = Get-NetworkArg $new.name "$($cmbHost.SelectedItem)" $new.user $new.pass
+    }
+    Invoke-NewSite $siteArg
     Build-SiteRows
 })
 $grpSites.Controls.Add($btnNew)

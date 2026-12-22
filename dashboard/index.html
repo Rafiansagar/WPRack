@@ -551,6 +551,9 @@
   dialog input, dialog select { display: block; width: 100%; margin-top: 6px; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
   dialog select:disabled { opacity: .6; }
   dialog label[hidden], dialog p[hidden] { display: none !important; }
+  dialog fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+  dialog fieldset[hidden] { display: none; }
+  dialog .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   dialog .note { margin: -6px 0 14px; font-size: 13px; }
   dialog label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; cursor: pointer; }
   dialog label.check input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 2px 0 0; padding: 0; border-radius: 4px; accent-color: var(--action); }
@@ -708,7 +711,11 @@
     <p>Downloads the latest WordPress into sites\, creates its database and wp-config.php, and serves it on the next free port. MySQL must be running.</p>
     <label>Site name<input name="site" required pattern="[a-zA-Z0-9_\-]+" placeholder="myshop" autocomplete="off" title="Letters, numbers, - or _"></label>
     <label>Site type<select name="type"><option value="single" selected>Single site</option><option value="multisite">Multisite</option></select></label>
-    <p class="note" id="newMultiNote" hidden>A network whose sites are subfolders, like <code>/shop</code>. WordPress is installed for you: log in with username <code>admin</code>, password <code>admin</code>.</p>
+    <fieldset id="newMulti" hidden disabled>
+      <p class="note">A network whose sites are subfolders, like <code>/shop</code>. WordPress is installed for you with this login.</p>
+      <div class="two"><label>Username<input name="user" value="admin" required maxlength="60" pattern="[a-zA-Z0-9_.@\-]+" autocomplete="off" spellcheck="false" title="Letters, numbers, _ . @ or -"></label>
+      <label>Password<input name="pass" value="admin" required pattern="\S(.*\S)?" autocomplete="off" spellcheck="false" title="No space at the start or end"></label></div>
+    </fieldset>
     <div class="foot">
       <button class="btn quiet" value="cancel" formnovalidate>Cancel</button>
       <button class="btn primary" value="ok">Create site</button>
@@ -1197,11 +1204,11 @@
   }
   function openNewSite() {
     const d = $('#newDlg'), f = d.querySelector('form');
-    const note = () => { $('#newMultiNote').hidden = f.type.value !== 'multisite'; };
-    f.reset(); f.type.onchange = note; note();
+    const multi = () => { const m = $('#newMulti'); m.hidden = m.disabled = f.type.value !== 'multisite'; };
+    f.reset(); f.type.onchange = multi; multi();
     d.returnValue = ''; d.showModal();
     // A network is tied to one address, so it gets the host the dashboard's links use.
-    d.addEventListener('close', () => { if (d.returnValue === 'ok') act('POST', '/api/sites', { name: f.site.value.trim(), type: f.type.value, host: host() }); }, { once: true });
+    d.addEventListener('close', () => { if (d.returnValue === 'ok') act('POST', '/api/sites', { name: f.site.value.trim(), type: f.type.value, host: host(), user: f.user.value.trim(), pass: f.pass.value }); }, { once: true });
   }
   function askMailToggle() {
     const s = st(); if (!s?.mail) return;

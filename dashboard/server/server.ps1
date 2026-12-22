@@ -1422,7 +1422,11 @@ function Handle-Request($ctx) {
             $type = if ($b.type) { "$($b.type)" } else { 'single' }
             if ($type -notin 'single', 'multisite') { Send-Error $ctx 400 'The site type is single or multisite.'; return }
             $siteHost = if ($hosts -contains "$($b.host)") { "$($b.host)" } else { 'localhost' }
-            Send-Started $ctx 'new-site' $(if ($type -eq 'multisite') { "$name|multisite|$siteHost" } else { $name })
+            if ($type -eq 'single') { Send-Started $ctx 'new-site' $name; return }
+            $user = "$($b.user)".Trim(); $pass = "$($b.pass)"
+            $bad = Test-NetworkLogin $user $pass
+            if ($bad) { Send-Error $ctx 400 $bad; return }
+            Send-Started $ctx 'new-site' (Get-NetworkArg $name $siteHost $user $pass)
             return
         }
         '^GET /api/sites/([^/]+)/info$' {

@@ -126,6 +126,14 @@ function Invoke-RestoreBackup([string]$arg) {
 # ---- Reset site ------------------------------------------------------------------
 $script:CoreTables = @('commentmeta', 'comments', 'links', 'options', 'postmeta', 'posts', 'term_relationships', 'term_taxonomy', 'termmeta', 'terms', 'usermeta', 'users')
 
+# A multisite network is never reset, not even in part: its own tables and every
+# subsite's look like custom tables, and only the main site's theme would be kept.
+function Assert-NotNetwork([string]$name, $t) {
+    $net = [IO.File]::ReadAllText((Join-Path $script:SitesDir "$name\public\wp-config.php")) -match $script:MultisiteRx
+    if (-not $net) { $net = (Invoke-Mysql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$($t.db)' AND TABLE_NAME IN ('$($t.prefix)blogs', '$($t.prefix)sitemeta')") -eq '2' }
+    if ($net) { throw "'$name' is a multisite, and Reset doesn't support those. To start over, delete it and create a new one." }
+}
+
 # The tables plugins and themes added.
 function Get-CustomTables([string]$db, [string]$prefix) {
     $core = @($script:CoreTables | ForEach-Object { "$prefix$_" })
@@ -136,6 +144,7 @@ function Get-CustomTables([string]$db, [string]$prefix) {
 # What Reset site's dialog shows.
 function Get-ResetInfo([string]$name) {
     $t = Get-ResetTarget $name
+    Assert-NotNetwork $name $t
     $content = Join-Path $script:SitesDir "$name\public\wp-content"
     $count = { param($sub) @(Get-ChildItem -LiteralPath (Join-Path $content $sub) -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'index.php' }).Count }
     $q = "SELECT u.user_login FROM ``$($t.db)``.``$($t.prefix)users`` u JOIN ``$($t.db)``.``$($t.prefix)usermeta`` m ON m.user_id = u.ID AND m.meta_key = '$($t.prefix)capabilities' WHERE m.meta_value LIKE '%administrator%' ORDER BY u.ID LIMIT 1"
@@ -209,7 +218,7 @@ function Invoke-ResetSite([string]$arg) {
         $t = Get-ResetTarget $name
         if (-not @($f | Where-Object { $script:ResetActions -contains $_ }).Count) { throw 'nothing was ticked.' }
         $pub = Join-Path $script:SitesDir "$name\public"
-        if ($full -and [regex]::IsMatch([IO.File]::ReadAllText((Join-Path $pub 'wp-config.php')), "(?mi)^\s*define\s*\(\s*['""]MULTISITE['""]\s*,\s*true")) { throw 'a multisite network cannot be reset.' }
+        Assert-NotNetwork $name $t
         Write-Log "Resetting '$name'..." 'warn' ; Flush-UI
 
         # What has to be read before anything changes.
