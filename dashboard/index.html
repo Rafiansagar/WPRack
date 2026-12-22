@@ -1550,7 +1550,7 @@
       ['export', 'Export site…', 'dl', b || s.db !== 'yes'],
       ['dbclean', 'Clean up database…', 'db', b || s.db !== 'yes'],
       null,
-      ['reset', 'Reset site…', 'reload', b || s.db !== 'yes', 'danger'],
+      ...(s.multisite ? [] : [['reset', 'Reset site…', 'reload', b || s.db !== 'yes', 'danger']]),   // a network can't be reset
       ['delete', 'Delete site…', 'trash', b, 'danger'],
     ];
   }

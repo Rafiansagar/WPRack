@@ -342,12 +342,15 @@ function Get-SiteRows {
         elseif ($dbList -contains $s.Name) { $db = 'yes' }
         else                               { $db = 'no' }
 
+        $cfg    = Join-Path $script:SitesDir "$($s.Name)\public\wp-config.php"
+        $hasCfg = Test-Path -LiteralPath $cfg
         [pscustomobject]@{
             name   = $s.Name
             port   = $s.Http
             server = $srv
             db     = $db
-            config = Test-Path (Join-Path $script:SitesDir "$($s.Name)\public\wp-config.php")
+            config = $hasCfg
+            multisite = $hasCfg -and (Read-SharedText $cfg) -match $script:MultisiteRx
             wp     = Get-WpVersion $s.Name
         }
     }
