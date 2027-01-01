@@ -17,7 +17,7 @@ function Assert-McpSite([string]$name) {
     throw "There is no site named '$name'. Sites: $((@(Get-Sites | ForEach-Object { $_.Name } | Sort-Object)) -join ', ')."
 }
 
-# A multisite answers only on the address in its wp-config.php; other sites on any.
+# With the host picked in Settings. A multisite answers only on the address in its wp-config.php.
 function Get-McpSiteUrl([string]$name, $port) {
     if (-not $port) { return $null }
     $f = Join-Path $script:SitesDir "$name\public\wp-config.php"
@@ -26,7 +26,7 @@ function Get-McpSiteUrl([string]$name, $port) {
         $m = [regex]::Match($cfg, "DOMAIN_CURRENT_SITE['`"]\s*,\s*['`"]([^'`"]+)")
         if ($m.Success -and $cfg -match $script:MultisiteRx) { return "http://$($m.Groups[1].Value)/" }
     }
-    return "http://localhost:$port/"
+    return "http://$(Get-LinkHost):$port/"
 }
 
 function Format-McpTime([long]$unix) { [DateTimeOffset]::FromUnixTimeSeconds($unix).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss') }
@@ -653,7 +653,7 @@ $script:McpTools = [ordered]@{
             param($a)
             if ($a.name -notmatch '^[a-zA-Z0-9_-]{1,64}\z') { throw 'Use only letters, numbers, - and _ in the name, up to 64.' }
             if (-not (Test-CloneNameFree $a.name @(Get-DbList))) { throw "'$($a.name)' is already taken by a folder, site or database. Choose another name." }
-            if ($a.multisite) { Start-McpJob 'new-site' (Get-NetworkArg $a.name 'localhost' 'admin' 'admin') "create the multisite $($a.name)" }
+            if ($a.multisite) { Start-McpJob 'new-site' (Get-NetworkArg $a.name (Get-LinkHost) 'admin' 'admin') "create the multisite $($a.name)" }
             else { Start-McpJob 'new-site' $a.name "create the site $($a.name)" }
         }
     }

@@ -958,7 +958,7 @@
   const allUp = () => { const v = Object.values(svcs()); return v.length > 0 && v.every(Boolean); };
   const anyUp = () => Object.values(svcs()).some(Boolean);
   const busy = () => st()?.busy || null;
-  const host = () => { try { const h = localStorage.getItem('cp-host'); if (state.hosts.includes(h)) return h; } catch { } return state.hosts[state.hosts.length - 1] || 'localhost'; };
+  const host = () => ((state.settings || st()?.settings)?.linkHost ?? state.linkHost) === 'localhost' ? 'localhost' : state.hosts[state.hosts.length - 1] || 'localhost';
   const siteUrl = (port, path = '') => `http://${host()}:${port}${path}`;
   const localUrl = port => port === 80 ? 'http://localhost' : `http://localhost:${port}`;
   const openUrl = url => act('POST', '/api/open', { url });
@@ -1957,7 +1957,7 @@
           };
           if (kb) wireAuto();
           const hs = $('#hostSel');
-          if (hs) hs.onchange = e => { try { localStorage.setItem('cp-host', e.target.value); } catch { } savedFlash(e.target); };
+          if (hs) hs.onchange = e => saveSetting('linkHost', e.target.value === 'localhost' ? 'localhost' : 'network', e.target);
           for (const b of $$('#themeSeg button')) b.onclick = () => {
             for (const x of $$('#themeSeg button')) x.setAttribute('aria-pressed', x === b);
             setTheme(b.dataset.theme); savedFlash(b);
@@ -2828,6 +2828,9 @@
     Object.assign(state.ports, boot.ports);
     state.vscode = !!boot.vscode;
     state.hosts = boot.hosts?.length ? boot.hosts : ['localhost'];
+    state.linkHost = boot.linkHost;
+    // Until 3.1.2 this choice was kept in the window only; it moves to the settings once.
+    try { const was = localStorage.getItem('cp-host'); if (was === 'localhost') call('POST', '/api/settings', { linkHost: 'localhost' }).then(s => { state.settings = s; localStorage.removeItem('cp-host'); renderPage(true); }).catch(() => { }); else if (was) localStorage.removeItem('cp-host'); } catch { }
     try { if (!location.hash) { const r = localStorage.getItem('cp-route'); if (r && /^#(sites|mail|stack|settings|site\/)/.test(r)) history.replaceState(null, '', r); } } catch { }
     try { if (localStorage.getItem('cp-drawer') === '1') $('#drawer').hidden = false; } catch { }
     renderShell();

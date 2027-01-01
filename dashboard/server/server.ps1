@@ -545,9 +545,10 @@ $script:SettingsDefaults = [ordered]@{
     errorAlerts  = 'fatal'  # toast for caught PHP errors: off | fatal | warning (fatal and warnings) | all
     mcp          = $false   # AI apps may use /mcp (mcp.ps1)
     mcpWrite     = $false   # ...and create, clone and back up sites (mcp-tools.ps1)
+    linkHost     = 'network' # site links open with: network (this PC's address) | localhost
     adminLogin   = $true    # WP admin opens logged in (one-time codes, scripts\php\admin-login.php)
 }
-$script:SettingsChoices = @{ autoBackup = @('off', 'hours', 'daily', 'weekly'); autoHours = @('1', '2', '3', '4', '6', '12'); closeAction = @('tray', 'ask', 'stop'); stopBackup = @('backup', 'ask', 'none'); errorAlerts = @('off', 'fatal', 'warning', 'all') }
+$script:SettingsChoices = @{ linkHost = @('network', 'localhost'); autoBackup = @('off', 'hours', 'daily', 'weekly'); autoHours = @('1', '2', '3', '4', '6', '12'); closeAction = @('tray', 'ask', 'stop'); stopBackup = @('backup', 'ask', 'none'); errorAlerts = @('off', 'fatal', 'warning', 'all') }
 $script:SettingsRanges = @{ keepBackups = @(2, 100) }
 $script:SettingsTexts = @{ autoTime = '^([01]\d|2[0-3]):[0-5]\d\z'; autoDays = '^[0-6](,[0-6])*\z'; autoSkip = '^([A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*)?\z' }
 $script:SettingsFile = Join-Path $script:BASE 'config\app-settings.json'
@@ -572,6 +573,9 @@ function Get-AppSettings {
     }
     return $s
 }
+
+# The host site links use, as picked in Settings. Without a network there is only localhost.
+function Get-LinkHost { if ((Get-AppSettings).linkHost -eq 'localhost') { 'localhost' } else { $hosts[-1] } }
 
 # ---- automatic backups (cp-autobackup.ps1) ------------------------------------
 $script:autoCheckAt = [DateTime]::MinValue
@@ -1115,7 +1119,7 @@ function Handle-Request($ctx) {
 
     if ($path -eq '/' -and $method -eq 'GET') {
         # Base, hosts and ports go into the page itself so the first paint is complete.
-        $boot = (ConvertTo-Json -InputObject @{ base = $script:BASE; hosts = $hosts; ports = Get-Ports; vscode = [bool]$script:VsCode } -Compress).Replace('</', '<\/')
+        $boot = (ConvertTo-Json -InputObject @{ base = $script:BASE; hosts = $hosts; linkHost = (Get-AppSettings).linkHost; ports = Get-Ports; vscode = [bool]$script:VsCode } -Compress).Replace('</', '<\/')
         $html = [System.IO.File]::ReadAllText($indexPath).Replace('__CP_TOKEN__', $token).Replace('__CP_BOOT__', $boot)
         Send-Bytes $ctx ([System.Text.Encoding]::UTF8.GetBytes($html)) 'text/html; charset=utf-8'
         return

@@ -93,7 +93,7 @@ The tray icon starts and stops the stack, opens phpMyAdmin and the inbox, and sh
 | PHP FastCGI | `127.0.0.1:9000` |
 | The app | `http://localhost:7070` (or the next free port) |
 
-**Settings > Stack > Open site links using** switches links between `localhost` and this PC's network address, handy for testing on a phone.
+**Settings > Stack > Open site links using** switches links between `localhost` and this PC's network address, handy for testing on a phone. Links from MCP follow it too.
 
 ---
 
