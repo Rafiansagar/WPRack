@@ -206,6 +206,29 @@ Nothing is changed by default: each setting shows the stack's own value until yo
 
 </details>
 
+### MCP
+
+Any AI app on this PC that supports MCP over HTTP can work with your sites: ask it why a site is broken, what is in its database, or to clone a site before you try something.
+
+| Tools | |
+|---|---|
+| **Read** | `list_sites`, `site_info`, `list_errors`, `read_log`, `list_mail`, `read_mail`, `network_calls`, `query_database`, `job_status` |
+| **Change** (off by default) | `create_site`, `clone_site`, `backup_site` |
+
+1. In **Settings > MCP**, click **Turn on MCP** (it's off by default).
+2. Click **Connect** next to your app: Claude CLI, Codex, OpenCode, Cursor or VS Code. If the app isn't on this PC, its row says so. For any other app, copy the JSON under **Another app** into its MCP settings.
+3. Start a new session in the app and ask "how many sites do I have in WPRack?". **Last used** on the same page shows that it got through.
+
+- WPRack has to be open; the tray is enough.
+- **Allow changes** turns on the change tools. Deleting, resetting and restoring a site are not there at all; do those in WPRack.
+- What an app reads (logs, mail, database rows) is sent to that app and the AI behind it. Keep that in mind for sites with real customer data.
+- `query_database` runs as the MySQL user `wprack_read`, which can only read. WPRack makes it the first time. A query is stopped after 5 seconds.
+- **Connect** adds one `wprack` entry to the app's own settings for your Windows user, and **Remove** takes it out. Before it changes a settings file, WPRack copies it to `<name>.wprack-backup` next to it. That copy can hold keys, like the file itself.
+- "Connected" means connected from this page. WPRack doesn't notice when you take it out in the app itself.
+- The key is kept in `config\mcp-key.txt`, not in git. After **New key**, click **Connect** again for each app.
+- The address only works on this PC, so ChatGPT and Claude's custom connectors, which call from the internet, can't use it. Apps that only start MCP servers as programs (stdio) need a bridge such as `mcp-remote`.
+- If 7070 was taken when WPRack started, it uses the next free port. Click **Connect** again so apps get the new address.
+
 ### Desktop app
 
 The app is a portable Electron window (in `electron\`, nothing installed) with a tray icon.
@@ -336,6 +359,9 @@ localhost-wp/
 │  ├─ electron/               Electron shell: main.js (window, tray, taskbar)
 │  └─ server/
 │     ├─ server.ps1           Local web server + JSON API on http://localhost:7070
+│     ├─ mcp.ps1              MCP endpoint for AI apps (/mcp)
+│     ├─ mcp-tools.ps1        What AI apps can do: the MCP tools
+│     ├─ mcp-apps.ps1         Connect and Remove for Claude CLI, Codex and others
 │     ├─ bridge.ps1           Loads cp-*.ps1 without the old WinForms GUI
 │     └─ worker.ps1           Runs long stack and site jobs in the background
 ├─ scripts/

@@ -6,7 +6,8 @@
 #  Long operations run in worker.ps1 on a background runspace, one at a time.
 #
 #  Safety: listens on localhost only, checks the Host header, and every API
-#  call must carry the per-run token embedded in the served page.
+#  call must carry the per-run token embedded in the served page. /mcp (AI
+#  apps, mcp.ps1) has its own key instead.
 #  Exits by itself a few seconds after the dashboard window closes.
 #
 #  Each stack folder gets its own port: 7070 if free, else the next one up, so
@@ -126,6 +127,7 @@ function Get-SetupOptions {
 
 $token      = [guid]::NewGuid().ToString('N')
 $indexPath  = Join-Path $Root 'index.html'
+. (Join-Path $PSScriptRoot 'mcp.ps1')
 $workerPath = Join-Path $PSScriptRoot 'worker.ps1'
 $hosts      = @('localhost')
 
@@ -222,6 +224,8 @@ function Get-StackInfo {
 # ---- background operations -------------------------------------------------
 $script:op = $null
 $script:opArg = ''
+$script:opFrom = 0       # the Activity entries after this one are the running job's
+$script:lastOp = $null   # how the last job ended, for MCP's job_status
 $script:wpZipSize = 0
 
 # Content-Length of a download (0 if unknown), so progress can show a percentage.
@@ -260,6 +264,7 @@ function Get-NewSiteProgress([string]$name) {
 function Start-Op([string]$action, [string]$arg = '') {
     if ($shared.Busy) { return $false }
     $shared.Busy = $action
+    $script:opFrom = $shared.Seq
     $script:opArg = if ($action -eq 'new-site') { ($arg -split '\|')[0] } else { $arg }   # shown as the site's name
     if ($action -eq 'new-site') { $script:wpZipSize = Get-RemoteSize 'https://wordpress.org/latest.zip' }
     $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
@@ -282,6 +287,7 @@ function Complete-Op {
     catch { Write-Log "Operation '$($shared.Busy)' failed - $($_.Exception.InnerException.Message)" 'err' }
     foreach ($e in $o.ps.Streams.Error) { Write-Log "  $($e.Exception.Message)" 'err' }
     $o.ps.Dispose(); $o.rs.Dispose()
+    $script:lastOp = @{ action = $shared.Busy; arg = $script:opArg; from = $script:opFrom; to = $shared.Seq; failed = [bool]@(Get-LogAfter $script:opFrom | Where-Object { $_.level -eq 'err' }).Count }
     $script:op = $null
     $shared.Progress = $null
     $shared.Busy = $null
@@ -537,6 +543,8 @@ $script:SettingsDefaults = [ordered]@{
     notifyMail   = $true
     notifyJobs   = $true
     errorAlerts  = 'fatal'  # toast for caught PHP errors: off | fatal | warning (fatal and warnings) | all
+    mcp          = $false   # AI apps may use /mcp (mcp.ps1)
+    mcpWrite     = $false   # ...and create, clone and back up sites (mcp-tools.ps1)
     adminLogin   = $true    # WP admin opens logged in (one-time codes, scripts\php\admin-login.php)
 }
 $script:SettingsChoices = @{ autoBackup = @('off', 'hours', 'daily', 'weekly'); autoHours = @('1', '2', '3', '4', '6', '12'); closeAction = @('tray', 'ask', 'stop'); stopBackup = @('backup', 'ask', 'none'); errorAlerts = @('off', 'fatal', 'warning', 'all') }
@@ -937,7 +945,9 @@ $script:MailApi = 'http://127.0.0.1:8025/api/v1'
 function Invoke-Mailpit([string]$method, [string]$path, $body) {
     $p = @{ Method = $method; Uri = "$script:MailApi$path"; TimeoutSec = 3; UseBasicParsing = $true }
     if ($null -ne $body) { $p.Body = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $body -Compress)); $p.ContentType = 'application/json' }
-    Invoke-RestMethod @p
+    if ($method -ne 'GET') { return Invoke-RestMethod @p }
+    # Mailpit sends UTF-8 without saying so, and PowerShell 5 would read it as Latin-1.
+    [System.Text.Encoding]::UTF8.GetString((Invoke-WebRequest @p).RawContentStream.ToArray()) | ConvertFrom-Json
 }
 
 # Newest messages, light fields only. Site = the tag mail-catcher.php adds (X-Tags).
@@ -1095,6 +1105,7 @@ function Handle-Request($ctx) {
         Send-Json $ctx @{ app = 'localhost-wp'; base = $script:BASE }
         return
     }
+    if ($path -eq '/mcp') { Invoke-Mcp $ctx; return }
     if (-not $path.StartsWith('/api/')) { Send-Error $ctx 404 'Not found.'; return }
 
     $tok = $req.Headers['X-Token']
@@ -1170,6 +1181,24 @@ function Handle-Request($ctx) {
                 if ($null -ne $body.adminLogin) { Sync-AdminLoginFile $saved.adminLogin }
                 Send-Json $ctx $saved
             } catch { Send-Error $ctx 400 $_.Exception.Message }
+            return
+        }
+        # Settings > MCP: the switch itself is the "mcp" setting.
+        '^GET /api/mcp$' { Send-Json $ctx (Get-McpView); return }
+        '^POST /api/mcp/new-key$' {
+            New-McpKey
+            Write-Log 'New MCP key. Connected apps have to be added again.' 'ok'
+            Send-Json $ctx (Get-McpView)
+            return
+        }
+        # Puts WPRack in an AI app's settings, or takes it out: { app }.
+        '^POST /api/mcp/(connect|remove)$' {
+            $what = $Matches[1]; $app = "$((Read-Body $req).app)"
+            if (-not $script:McpApps.Contains($app)) { Send-Error $ctx 400 'Unknown app.'; return }
+            if ($what -eq 'connect' -and -not (Get-AppSettings).mcp) { Send-Error $ctx 409 'Turn on MCP first.'; return }
+            try { if ($what -eq 'connect') { Connect-McpApp $app } else { Disconnect-McpApp $app } }
+            catch { Send-Error $ctx 400 $_.Exception.Message; return }
+            Send-Json $ctx (Get-McpView)
             return
         }
         # One-click WP admin: { user } (optional login). Answers { url } to open.
@@ -1702,7 +1731,7 @@ while ($listener.IsListening) {
         $ctx = $pending.Result
         $pending = $listener.GetContextAsync()
         $lastHit = Get-Date
-        if ($ctx.Request.Url.AbsolutePath -ne '/api/bye') { $script:exitAt = $null }
+        if ($ctx.Request.Url.AbsolutePath -notin '/api/bye', '/mcp') { $script:exitAt = $null }
         try { Handle-Request $ctx }
         catch {
             try { Send-Error $ctx 500 $_.Exception.Message } catch { }

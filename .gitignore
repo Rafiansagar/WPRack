@@ -69,6 +69,11 @@ back/
 # The app's own preferences (Settings page); the server has defaults when it's missing
 /config/app-settings.json
 
+# The key AI apps use to reach /mcp, which one asked last and which were connected
+/config/mcp-key.txt
+/config/mcp-last.json
+/config/mcp-apps.json
+
 # Automatic backups: when the last one ran
 /config/auto-backup.json
 

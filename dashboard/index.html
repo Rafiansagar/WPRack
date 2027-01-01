@@ -517,9 +517,12 @@
   .auto-note { margin: 4px 0 10px; font-size: 13px; color: var(--muted); }
   .auto-note .bad { color: var(--off); }
   .indent[inert] { opacity: .45; }
+  .mcp-on { color: var(--on); font-size: 12.5px; font-weight: 600; }
+  .opt .mcp-bad { color: var(--off); }
+  .mcp-cmd { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); font: 12px/1.6 var(--mono); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
   .settings-grid { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 24px; align-items: start; }
   @media (max-width: 1180px) { .settings-grid { grid-template-columns: 130px minmax(0, 1fr); gap: 16px; } }
-  .settings-nav { position: sticky; top: 0; display: flex; flex-direction: column; gap: 1px; }
+  .settings-nav { position: sticky; top: 46px; display: flex; flex-direction: column; gap: 1px; }
   .settings-nav a { padding: 6px 10px; border-radius: 8px; color: var(--muted); text-decoration: none; font-size: 13.5px; }
   .settings-nav a:hover { color: var(--ink); }
   .settings-nav a[aria-current="true"] { color: var(--ink); background: var(--panel); font-weight: 500; }
@@ -749,6 +752,16 @@
   </form>
 </dialog>
 
+<dialog id="mcpDlg">
+  <form method="dialog">
+    <h3>Make a new key?</h3>
+    <p>Connected apps stop working until you click Connect for them again.</p>
+    <div class="foot">
+      <button class="btn quiet" value="cancel">Cancel</button>
+      <button class="btn primary" value="ok">New key</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="mailDlg">
   <form method="dialog">
     <h3 id="mailDlgTitle"></h3>
@@ -1890,9 +1903,9 @@
       const theme = document.documentElement.dataset.theme || 'auto';
       // One section per page, each with its own address (#settings/php).
       // Old addresses (#settings/Startup, /Window, /Appearance) land on General.
-      const secs = [['general', 'General'], ['stack', 'Stack'], ['php', 'PHP & MySQL'], ['notifications', 'Notifications']];
+      const secs = [['general', 'General'], ['stack', 'Stack'], ['php', 'PHP & MySQL'], ['mcp', 'MCP'], ['notifications', 'Notifications']];
       let cur = String(section || '').toLowerCase();
-      cur = { startup: 'general', window: 'general', appearance: 'general' }[cur] || cur;
+      cur = { startup: 'general', window: 'general', appearance: 'general', ai: 'mcp' }[cur] || cur;
       if (!secs.some(([id]) => id === cur)) cur = 'general';
       const group = (title, body, intro = '') => `<div class="opt-group"><h3>${title}</h3>${intro}${body}</div>`;
       const pages = {
@@ -1912,6 +1925,7 @@
           ${group('Links', row('s-host', 'Open site links using', 'The network address works from your phone or another device on the same network', `<select class="pick" id="hostSel" aria-labelledby="s-host">${state.hosts.map(h => `<option value="${esc(h)}" ${h === host() ? 'selected' : ''}>${h === 'localhost' ? 'This PC (localhost)' : `Network address (${esc(h)})`}</option>`).join('')}</select>`))}
         </div>`,
         php: () => tuneSettingsHtml(),
+        mcp: () => `<div class="card opt-card" id="mcpBox">${mcpHtml(cfg)}</div>`,
         notifications: () => `<div class="card opt-card">
           ${group('Windows notifications', `${row('s-errorAlerts', 'PHP errors, as soon as one is caught', 'Fatal stays on screen until you close it, with a sound. Warnings show briefly. Notices and deprecations are silent. The same error alerts again after 10 minutes at most.', seg('errorAlerts', [['off', 'Off'], ['fatal', 'Fatal only'], ['warning', 'Fatal and warnings'], ['all', 'Everything']]))}
             ${row('s-notifyMail', 'New mail in the mail catcher', '', sw('notifyMail', cfg.notifyMail, appOnly))}
@@ -1949,10 +1963,88 @@
             setTheme(b.dataset.theme); savedFlash(b);
           };
           if (cur === 'php') wireTuneSettings();
+          if (cur === 'mcp') { wireMcp(); loadMcp(); }
         },
       };
     },
   };
+
+  // ---- Settings > MCP ----
+  let mcp = null, mcpBusy = '';
+  const mcpNote = {};   // app -> what its last Connect or Remove said
+  const mcpJson = key => JSON.stringify({ mcpServers: { wprack: { type: 'http', url: mcp.url, headers: { Authorization: `Bearer ${key}` } } } }, null, 2);
+  const mcpLast = () => !mcp?.last ? 'Never' : `${esc({ 'claude-code': 'Claude Code', 'claude-ai': 'Claude' }[mcp.last.client] || mcp.last.client || 'An AI app')}, ${esc(timeAgo(mcp.last.at))}`;
+  function mcpHtml(cfg) {
+    const on = !!cfg.mcp;
+    const row = (id, t, s, ctrl) => `<div class="opt"><span><span class="t" id="${id}">${t}</span>${s ? `<span class="s">${s}</span>` : ''}</span><span class="ok" aria-live="polite"></span>${ctrl}</div>`;
+    const copy = what => `<button class="btn sm" id="mcpCopy-${what}" data-mcp-copy="${what}" aria-label="Copy ${{ url: 'address', key: 'key', setup: 'setup, key included' }[what]}">${ic('copy', 14)}Copy</button>`;
+    return `<div class="opt-group"><h3>MCP</h3>
+        ${row('s-mcp', 'Turn on MCP', 'Any app on this PC that supports MCP over HTTP can work with your sites. What it reads, such as logs, mail and database rows, goes to that app. Works while WPRack is open; the tray is enough.', `<button class="switch" role="switch" aria-checked="${on}" aria-labelledby="s-mcp" id="mcpSw"></button>`)}
+        ${on ? row('s-mcpWrite', 'Allow changes', 'Create, clone and back up sites. Off: AI apps can only read. Deleting, resetting and restoring are never possible.', `<button class="switch" role="switch" aria-checked="${!!cfg.mcpWrite}" aria-labelledby="s-mcpWrite" id="mcpWriteSw"></button>`) : ''}</div>
+      ${on && mcp?.key ? `<div class="opt-group"><h3>Connection</h3>
+        ${row('s-mcpUrl', 'Address', `<code>${esc(mcp.url)}</code>`, copy('url'))}
+        ${row('s-mcpKey', 'Key', 'Sent as the header <code>Authorization: Bearer &lt;key&gt;</code>. Make a new one if someone else has seen it.', `<span style="display:flex;gap:8px"><button class="btn sm" id="mcpNew">New key</button>${copy('key')}</span>`)}
+        ${row('s-mcpLast', 'Last used', '', `<span class="s" id="mcpLast">${mcpLast()}</span>`)}</div>
+      <div class="opt-group"><h3>Apps</h3><p>Connect adds WPRack to the app's own settings. Start a new session in the app afterwards.</p>
+        ${(mcp.apps || []).map(a => { const n = mcpNote[a.id], wait = mcpBusy === a.id; return `<div class="opt"><span><span class="t">${esc(a.name)}</span>${n ? `<span class="s ${n.bad ? 'mcp-bad' : ''}" role="status">${esc(n.text)}</span>` : ''}</span>${a.connected ? '<span class="mcp-on">Connected</span>' : ''}<button class="btn sm" id="mcpApp-${a.id}" data-mcp-app="${a.id}" data-do="${a.connected ? 'remove' : 'connect'}" aria-label="${a.connected ? 'Remove WPRack from' : 'Connect'} ${esc(a.name)}" ${mcpBusy ? 'disabled' : ''}>${wait ? (a.connected ? 'Removing…' : 'Connecting…') : a.connected ? 'Remove' : 'Connect'}</button></div>`; }).join('')}
+        ${row('s-mcpOther', 'Another app', "Goes in the app's MCP settings file. Some apps use slightly different names; their MCP docs say which.", copy('setup'))}
+        <pre class="mcp-cmd">${esc(mcpJson('••••••••'))}</pre></div>` : ''}
+      <div class="opt-group"><h3>What MCP can do</h3>
+        ${(mcp?.tools || []).map(t => `<div class="opt"><span><span class="t">${esc(t.title)}</span><span class="s">${esc(t.about)}</span></span><span class="s">${t.readOnly ? 'Read only' : cfg.mcpWrite ? 'Makes changes' : 'Makes changes, off'}</span></div>`).join('') || '<div class="opt"><span class="skel" style="width:200px"></span></div>'}</div>`;
+  }
+  function drawMcp() {
+    const box = $('#mcpBox'), cfg = state.settings || st()?.settings; if (!box || !cfg) return;
+    const html = mcpHtml(cfg);
+    if (box.dataset.html === html) return;
+    const focus = box.contains(document.activeElement) ? document.activeElement.id : '';
+    box.dataset.html = html; box.innerHTML = html; wireMcp();
+    if (focus) $('#' + focus)?.focus();
+  }
+  // Again every 5 seconds while the tab is open, so "Last used" shows a new connection.
+  async function loadMcp() {
+    clearTimeout(loadMcp.t);
+    if (!$('#mcpBox')) return;
+    try { const v = await call('GET', '/api/mcp'); if (!mcpBusy) { mcp = v; drawMcp(); } } catch { }
+    clearTimeout(loadMcp.t);
+    loadMcp.t = setTimeout(loadMcp, 5000);
+  }
+  function wireMcp() {
+    $('#mcpSw').onclick = async e => {
+      const b = e.currentTarget, on = b.getAttribute('aria-checked') !== 'true';
+      b.setAttribute('aria-checked', on);
+      await saveSetting('mcp', on, b);
+      await loadMcp();
+      savedFlash($('#mcpSw'));
+    };
+    const ws = $('#mcpWriteSw'), fresh = $('#mcpNew');
+    if (ws) ws.onclick = async () => {
+      const on = ws.getAttribute('aria-checked') !== 'true';
+      ws.setAttribute('aria-checked', on);
+      await saveSetting('mcpWrite', on, ws);
+      drawMcp(); savedFlash($('#mcpWriteSw'));
+    };
+    for (const b of $$('[data-mcp-app]')) b.onclick = async () => {
+      const id = b.dataset.mcpApp, what = b.dataset.do;
+      mcpBusy = id; delete mcpNote[id]; drawMcp();
+      try { mcp = await call('POST', `/api/mcp/${what}`, { app: id }); mcpNote[id] = { text: what === 'connect' ? 'Added. Start a new session in it.' : 'Removed. Sessions already open keep it until they close.' }; }
+      catch (e) { mcpNote[id] = { text: e.message, bad: true }; }
+      mcpBusy = ''; drawMcp(); $('#mcpApp-' + id)?.focus();
+    };
+    for (const copy of $$('[data-mcp-copy]')) copy.onclick = async () => {
+      const text = { url: () => mcp.url, key: () => mcp.key, setup: () => mcpJson(mcp.key) }[copy.dataset.mcpCopy]();
+      try { await navigator.clipboard.writeText(text); } catch { return; }
+      const ok = copy.closest('.opt').querySelector('.ok');
+      ok.textContent = 'Copied'; ok.classList.add('show'); clearTimeout(ok.t); ok.t = setTimeout(() => ok.classList.remove('show'), 1600);
+    };
+    if (fresh) fresh.onclick = () => {
+      const d = $('#mcpDlg');
+      d.returnValue = ''; d.showModal();
+      d.addEventListener('close', async () => {
+        if (d.returnValue !== 'ok') return;
+        try { mcp = await call('POST', '/api/mcp/new-key'); for (const k in mcpNote) delete mcpNote[k]; drawMcp(); savedFlash($('#mcpNew')); } catch (e) { localLog(e.message); }
+      }, { once: true });
+    };
+  }
 
   // ---- Settings > Stack > Automatic backup ----
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -2683,6 +2775,7 @@
       ['Go to', 'Network', 'net', () => { location.hash = '#network'; }, '', 'network catcher http calls slow block'],
       ['Go to', 'Stack', 'stack', () => { location.hash = '#stack'; }],
       ['Go to', 'Settings', 'gear', () => { location.hash = '#settings'; }],
+      ['Go to', 'MCP', 'gear', () => { location.hash = '#settings/mcp'; }, '', 'ai apps claude codex opencode cursor vs code connect settings'],
       ['Go to', 'Activity', 'up', () => toggleDrawer(true), '', 'log'],
     ].filter(c => !c[6]);
   };
