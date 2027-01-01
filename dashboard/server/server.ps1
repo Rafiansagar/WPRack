@@ -714,6 +714,17 @@ function Get-ErrorCatcherOn {
     -not ((Test-Path -LiteralPath $script:ErrState) -and "$(Get-Content -LiteralPath $script:ErrState -TotalCount 1)".Trim() -eq 'off')
 }
 
+# Switches the error or the network catcher; PHP reads the file on each request.
+function Set-Catcher([string]$which, [bool]$on) {
+    $file = if ($which -eq 'errors') { $script:ErrState } else { $script:NetState }
+    $cfg = Split-Path -Parent $file
+    if (-not (Test-Path $cfg)) { New-Item -ItemType Directory -Force $cfg | Out-Null }
+    Set-Content -LiteralPath $file -Value $(if ($on) { 'on' } else { 'off' })
+    $msg = if ($which -eq 'errors') { if ($on) { 'Error catcher on - PHP errors from every site show on the Errors page.' } else { 'Error catcher off - PHP errors are no longer collected.' } }
+           else { if ($on) { 'Network catcher on - calls from your sites to the internet show on the Network page.' } else { 'Network catcher off - calls are no longer recorded or blocked.' } }
+    Write-Log $msg 'ok'
+}
+
 # php.ini loads localhost-wp.php (Start stack puts it there); until then nothing is caught.
 function Test-ErrorCatcherReady {
     $ini = Join-Path $script:BASE 'php\php.ini'
@@ -1306,10 +1317,7 @@ function Handle-Request($ctx) {
         '^POST /api/errors/enabled$' {
             $b = Read-Body $req
             if ($b.on -isnot [bool]) { Send-Error $ctx 400 'Send on: true or false.'; return }
-            $cfg = Split-Path -Parent $script:ErrState
-            if (-not (Test-Path $cfg)) { New-Item -ItemType Directory -Force $cfg | Out-Null }
-            Set-Content -LiteralPath $script:ErrState -Value $(if ($b.on) { 'on' } else { 'off' })
-            Write-Log $(if ($b.on) { 'Error catcher on - PHP errors from every site show on the Errors page.' } else { 'Error catcher off - PHP errors are no longer collected.' }) 'ok'
+            Set-Catcher 'errors' $b.on
             Send-Json $ctx (Get-ErrorSummary)
             return
         }
@@ -1330,10 +1338,7 @@ function Handle-Request($ctx) {
         '^POST /api/network/enabled$' {
             $b = Read-Body $req
             if ($b.on -isnot [bool]) { Send-Error $ctx 400 'Send on: true or false.'; return }
-            $cfg = Split-Path -Parent $script:NetState
-            if (-not (Test-Path $cfg)) { New-Item -ItemType Directory -Force $cfg | Out-Null }
-            Set-Content -LiteralPath $script:NetState -Value $(if ($b.on) { 'on' } else { 'off' })
-            Write-Log $(if ($b.on) { 'Network catcher on - calls from your sites to the internet show on the Network page.' } else { 'Network catcher off - calls are no longer recorded or blocked.' }) 'ok'
+            Set-Catcher 'network' $b.on
             Send-Json $ctx (Get-NetworkSummary)
             return
         }

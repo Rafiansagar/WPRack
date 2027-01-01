@@ -12,6 +12,7 @@ switch ($Action) {
     'start'         { Start-Stack }
     'stop'          { Stop-Stack }
     'stop-nobackup' { Stop-Stack -NoBackup }
+    'restart'       { Stop-Stack -NoBackup; Start-Stack }
     'reload'        { Invoke-NginxReload | Out-Null }
     'new-site'      { Invoke-NewSite $Arg }
     'backup'        { Invoke-Backup $Arg }

@@ -65,15 +65,36 @@ function Start-McpJob([string]$action, [string]$arg, [string]$say, [switch]$NoSt
 $script:McpJobNames = @{
     'new-site' = 'create site'; 'clone' = 'clone site'; 'backup' = 'back up site'; 'auto-backup' = 'automatic backup'; 'stop-nobackup' = 'stop'
     'db-clean' = 'clean up database'; 'node-get' = 'download Node.js'; 'fix-paths' = 'fix paths'; 'npm' = 'run npm script'
+    'start' = 'start stack'; 'restart' = 'restart stack'; 'reload' = 'reload Nginx'; 'tuning' = 'change setting'; 'mail-on' = 'turn on mail catcher'
 }
 # What a job is and which site it is for. A clone's argument is "from|to|...".
 function Get-McpJob([string]$action, [string]$arg) {
     $part = $arg -split '\|'
     $o = [ordered]@{ job = $(if ($script:McpJobNames[$action]) { $script:McpJobNames[$action] } else { $action }) }
     if ($action -eq 'clone') { $o.from = $part[0]; $o.site = $part[1] }
+    elseif ($action -eq 'tuning') { $o.setting = $arg }
     elseif ($action -eq 'npm') { $part = $arg -split '\|', 3; $o.site = $part[0]; $o.folder = $part[1]; $o.script = $(if ($part[2] -eq '@install') { 'npm install' } else { $part[2] }) }
     elseif ($action -in 'new-site', 'backup', 'delete', 'export', 'restore', 'reset', 'db-clean') { $o.site = $part[0] }
     return $o
+}
+
+# The PHP & MySQL settings, as Settings explains them.
+$script:McpTuneAbout = [ordered]@{
+    opcache = 'keeps compiled PHP in memory'; opcacheKeep = 'keeps that cache on disk across restarts'; opcacheMemory = 'OPcache memory in MB, shared by all sites'
+    opcacheFiles = 'OPcache max files; a site with Elementor uses 3,000 to 5,000'; workers = 'PHP requests handled at once, about 30 to 60 MB each'; memoryLimit = 'PHP memory per request'
+    uploadMax = 'max upload size, for PHP and Nginx together'; maxExecution = 'max execution time in seconds, 0 = no limit'; mysqlBuffer = 'MySQL cache in MB, shared by all databases'
+    mysqlMode = 'sql_mode: wordpress lets dumps from XAMPP and hosts import, strict is the MySQL 8 default'
+}
+# A value as text the AI app can send back: on, off, 512, 1G.
+function Format-McpTune($v) { if ($v -is [bool]) { if ($v) { 'on' } else { 'off' } } else { "$v" } }
+# The allowed value meant by what was sent ("512 MB", "no limit", true), or $null.
+function Find-McpTune([string]$key, $given) {
+    $flat = { param($t) "$t".ToLower() -replace '\s', '' -replace '(?<=\d[mg])b$', '' -replace '^true$', 'on' -replace '^false$', 'off' -replace 'seconds$|(?<=\d)s$', '' }
+    $want = & $flat $given
+    foreach ($ok in $script:TuningSpec[$key]) {
+        if ($want -eq (& $flat (Format-McpTune $ok)) -or $want -eq (& $flat (Format-TuningValue $key $ok))) { return $ok }
+    }
+    return $null
 }
 
 # ---- tools --------------------------------------------------------------------
@@ -99,6 +120,35 @@ $script:McpTools = [ordered]@{
                     }
                 })
             }
+        }
+    }
+
+    stack_info = @{
+        title       = 'Stack info'
+        about       = 'What is running, versions, ports, and the PHP and MySQL settings'
+        description = "The state of the whole WPRack stack: which services run, versions, ports, folders, free PHP workers and OPcache use, the PHP and MySQL settings (each with its value, default and allowed choices), which catchers are on, and the backup settings. Use it for questions about PHP limits, speed, or when sites don't answer."
+        run         = {
+            $i = Get-StackInfo; $v = Get-TuningView; $live = Get-TuningLive; $s = Get-AppSettings; $svc = Get-ServiceState
+            $o = [ordered]@{
+                wprack   = $i.release
+                folder   = $i.base
+                running  = [ordered]@{ mysql = [bool]$svc.mysql; php = [bool]$svc.php; nginx = [bool]$svc.nginx; mailCatcher = [bool](Test-Proc 'mailpit') }
+                versions = $i.versions
+                ports    = $i.ports
+                files    = [ordered]@{ phpIni = Join-Path $script:BASE 'php\php.ini'; myIni = $i.mysql.config; mysqlData = $i.mysql.data; nginxSites = $script:ConfDir; logs = Join-Path $script:BASE 'logs' }
+                settings = [ordered]@{}
+            }
+            foreach ($k in $script:TuningSpec.Keys) {
+                $now = if ($v.set.Contains($k)) { $v.set[$k] } else { $v.stock[$k] }
+                $o.settings[$k] = [ordered]@{ value = Format-McpTune $now; default = Format-McpTune $v.stock[$k]; choices = @($script:TuningSpec[$k] | ForEach-Object { Format-McpTune $_ }); about = $script:McpTuneAbout[$k] }
+            }
+            if ($live.php) { $o.phpWorkers = $live.php }
+            if ($live.opcache) { $o.opcacheUse = $live.opcache }
+            $o.catchers = [ordered]@{ errors = [bool](Get-ErrorCatcherOn); network = [bool](Get-NetworkCatcherOn); mail = [bool](Get-MailCatcherOn) }
+            $o.backups = [ordered]@{ automatic = $s.autoBackup; keptPerSite = $s.keepBackups; whenStopping = $s.stopBackup }
+            if ($s.autoBackup -ne 'off') { $o.backups.next = (Get-AutoBackupView $s).next }
+            if (Get-PathMismatch) { $o.note = 'This stack folder was moved. The user has to open WPRack and click Fix paths before anything can start.' }
+            $o
         }
     }
 
@@ -281,7 +331,7 @@ $script:McpTools = [ordered]@{
     job_status = @{
         title       = 'Job status'
         about       = 'Whether a job started here is still running, and how it went'
-        description = 'The job WPRack is running now, with its progress, or how the last one ended. Call it after create_site, clone_site, backup_site, clean_database or run_npm_script. result is done or failed. For an npm script, output is the end of what it printed.'
+        description = 'The job WPRack is running now, with its progress, or how the last one ended. Call it after any tool that says it starts a job. result is done or failed. For an npm script, output is the end of what it printed.'
         run         = {
             $say = { param($from, $to) @(Get-LogAfter $from | Where-Object { $_.id -le $to } | Select-Object -Last 15 | ForEach-Object { "$($_.msg)".Trim() }) }
             if ($shared.Busy) {
@@ -457,6 +507,103 @@ $script:McpTools = [ordered]@{
         }
     }
 
+    change_setting = @{
+        title       = 'Change a PHP or MySQL setting'
+        about       = 'The PHP & MySQL page of Settings: memory, uploads, OPcache and so on'
+        description = "Changes one PHP or MySQL setting for the whole stack, so for every site. See stack_info for the present values, defaults and choices. PHP settings restart PHP for about a second; MySQL settings and the Nginx part of uploadMax need no restart. With the stack stopped it is used at the next start. Starts a job; follow it with job_status."
+        write       = $true
+        loose       = @('value')
+        args        = [ordered]@{
+            setting = @{ type = 'string'; enum = @($script:TuningSpec.Keys); description = (@($script:McpTuneAbout.Keys | ForEach-Object { "$($_): $($script:McpTuneAbout[$_]) ($(@($script:TuningSpec[$_] | ForEach-Object { Format-McpTune $_ }) -join ', '))" }) -join '; ') + '.' }
+            value   = @{ type = 'string'; description = 'One of the choices of that setting, or "default" for the value of the stack itself. For memoryLimit, -1 is no limit.' }
+        }
+        required    = @('setting', 'value')
+        run         = {
+            param($a)
+            $k = $a.setting; $view = Get-TuningView; $stock = $view.stock[$k]
+            $now = if ($view.set.Contains($k)) { $view.set[$k] } else { $stock }
+            $new = if ("$($a.value)" -eq 'default') { $stock } else { Find-McpTune $k $a.value }
+            if ($null -eq $new) { throw "'$($a.value)' is not a choice for $k. Choices: $(@($script:TuningSpec[$k] | ForEach-Object { Format-McpTune $_ }) -join ', '), default." }
+            if ("$new" -eq "$now") { return [ordered]@{ changed = $false; note = "$k is already $(Format-McpTune $now)." } }
+            # Asked before saving, so a refused job leaves the saved value alone.
+            if (Get-PathMismatch) { throw 'This stack folder was moved. Open WPRack and click Fix paths first.' }
+            if ($shared.Busy) { throw "WPRack is busy with another job ($($shared.Busy)). Check job_status and try again when it has finished." }
+            Set-TuningValue $script:BASE $k $(if ("$new" -eq "$stock") { $null } else { $new })
+            $r = Start-McpJob 'tuning' $k "change $k from $(Format-McpTune $now) to $(Format-McpTune $new)" -NoStack
+            $r.was = Format-McpTune $now
+            $r
+        }
+    }
+
+    stack_control = @{
+        title       = 'Start or stop the stack'
+        about       = 'Starts, stops or restarts everything, or reloads Nginx'
+        description = "Controls MySQL, PHP and Nginx together: start, stop, restart, or reload (Nginx reads its config again, no downtime). While the stack is stopped or restarting no site works, so stop or restart only when the user asks for it or agrees. WPRack itself and these tools keep working. Starts a job; follow it with job_status."
+        write       = $true
+        risky       = $true
+        args        = [ordered]@{ action = @{ type = 'string'; enum = @('start', 'stop', 'restart', 'reload'); description = 'What to do.' } }
+        required    = @('action')
+        run         = {
+            param($a)
+            $svc = Get-ServiceState; $up = @($svc.Values | Where-Object { $_ }).Count
+            if ($a.action -eq 'start' -and $up -eq 3) { return [ordered]@{ changed = $false; note = 'The stack is already running.' } }
+            if ($a.action -eq 'stop' -and -not $up) { return [ordered]@{ changed = $false; note = 'The stack is already stopped.' } }
+            if ($a.action -eq 'reload' -and -not $svc.nginx) { throw 'Nginx is not running. Use action = start.' }
+            if (-not (Test-IsSetup)) { throw 'This stack is not set up yet. The user has to open WPRack and run setup first.' }
+            # Stopping backs the databases up first, unless that is off in Settings.
+            $op = if ($a.action -eq 'stop' -and (Get-AppSettings).stopBackup -eq 'none') { 'stop-nobackup' } else { $a.action }
+            Start-McpJob $op '' "$($a.action) $(if ($a.action -eq 'reload') { 'Nginx' } else { 'the stack' })" -NoStack
+        }
+    }
+
+    set_debug = @{
+        title       = 'Site debugging'
+        about       = "Turns a site's WordPress debug settings on or off"
+        description = "Sets WP_DEBUG, WP_DEBUG_LOG and WP_DEBUG_DISPLAY in one site's wp-config.php, at once. Only those given change. The log (read_log) is written only while both debug and log are on; display shows errors on the pages. A good way to find a fault: debug on, log on, display off, open the page, then read_log. site_info shows the present values."
+        write       = $true
+        args        = [ordered]@{
+            site    = $script:McpSiteArg
+            debug   = @{ type = 'boolean'; description = 'WP_DEBUG.' }
+            log     = @{ type = 'boolean'; description = 'WP_DEBUG_LOG: write errors to wp-content/debug.log.' }
+            display = @{ type = 'boolean'; description = 'WP_DEBUG_DISPLAY: show errors on the pages.' }
+        }
+        required    = @('site')
+        run         = {
+            param($a)
+            Assert-McpSite $a.site
+            $keys = [ordered]@{ debug = 'WP_DEBUG'; log = 'WP_DEBUG_LOG'; display = 'WP_DEBUG_DISPLAY' }
+            $given = @($keys.Keys | Where-Object { $null -ne $a[$_] })
+            if (-not $given) { throw 'Give at least one of debug, log or display.' }
+            if ($shared.Busy -and ($script:opArg -split '\|') -contains $a.site) { throw "WPRack is working on $($a.site) ($($shared.Busy)). Try again when it has finished." }
+            foreach ($k in $given) { Set-WpDebug $a.site $keys[$k] $a[$k] }
+            $d = (Get-SiteInfo $a.site).debug
+            $o = [ordered]@{ site = $a.site; debug = $d.WP_DEBUG; log = $d.WP_DEBUG_LOG; display = $d.WP_DEBUG_DISPLAY }
+            if (-not $d.WP_DEBUG -and ($a.log -or $a.display)) { $o.note = 'log and display do nothing while debug is off.' }
+            $o
+        }
+    }
+
+    set_catcher = @{
+        title       = 'Catchers'
+        about       = 'Turns the error, network or mail catcher on, and the first two off'
+        description = "Turns a WPRack catcher on or off for all sites: errors (list_errors), network (network_calls) or mail (list_mail). The mail catcher can't be turned off here, because sites could then send mail to real people. Turning mail on starts a job; follow it with job_status."
+        write       = $true
+        args        = [ordered]@{
+            catcher = @{ type = 'string'; enum = @('errors', 'network', 'mail'); description = 'Which catcher.' }
+            on      = @{ type = 'boolean'; description = 'true: on, false: off.' }
+        }
+        required    = @('catcher', 'on')
+        run         = {
+            param($a)
+            $was = [bool]$(switch ($a.catcher) { 'errors' { Get-ErrorCatcherOn } 'network' { Get-NetworkCatcherOn } 'mail' { Get-MailCatcherOn } })
+            if ($a.catcher -eq 'mail' -and -not $a.on) { throw "The mail catcher can't be turned off over MCP: sites could then send mail to real people. The user can do it on the Mail page in WPRack." }
+            if ($was -eq $a.on) { return [ordered]@{ changed = $false; note = "The $($a.catcher) catcher is already $(if ($was) { 'on' } else { 'off' })." } }
+            if ($a.catcher -eq 'mail') { return Start-McpJob 'mail-on' '' 'turn the mail catcher on' -NoStack }
+            Set-Catcher $a.catcher $a.on
+            [ordered]@{ changed = $true; catcher = $a.catcher; on = $a.on }
+        }
+    }
+
     backup_site = @{
         title       = 'Back up a site'
         about       = "Saves the site's database in its sql folder"
@@ -543,6 +690,7 @@ function Read-McpArgs($tool, $given) {
             $out[$k] = $s.default
             continue
         }
+        if ($tool.loose -contains $k -and $v -isnot [array] -and $v -isnot [pscustomobject]) { $v = "$v" }   # a number or true is fine too
         switch ($s.type) {
             'string'  { if ($v -isnot [string]) { throw "'$k' must be text." } }
             'array'   {
