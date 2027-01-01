@@ -212,8 +212,9 @@ Any AI app on this PC that supports MCP over HTTP can work with your sites: ask 
 
 | Tools | |
 |---|---|
-| **Read** | `list_sites`, `site_info`, `list_errors`, `read_log`, `list_mail`, `read_mail`, `network_calls`, `query_database`, `job_status` |
-| **Change** (off by default) | `create_site`, `clone_site`, `backup_site` |
+| **Read** | `list_sites`, `site_info`, `list_errors`, `read_log`, `list_mail`, `read_mail`, `network_calls`, `query_database`, `check_cleanup`, `list_npm_scripts`, `job_status` |
+| **Open on your screen** | `open_site`: the site, WP admin (logged in), its folder, or VS Code |
+| **Change** (off by default) | `create_site`, `clone_site`, `backup_site`, `clean_database`, `run_npm_script` |
 
 1. In **Settings > MCP**, click **Turn on MCP** (it's off by default).
 2. Click **Connect** next to your app: Claude CLI, Codex, OpenCode, Cursor or VS Code. If the app isn't on this PC, its row says so. For any other app, copy the JSON under **Another app** into its MCP settings.
@@ -223,6 +224,8 @@ Any AI app on this PC that supports MCP over HTTP can work with your sites: ask 
 - **Allow changes** turns on the change tools. Deleting, resetting and restoring a site are not there at all; do those in WPRack.
 - What an app reads (logs, mail, database rows) is sent to that app and the AI behind it. Keep that in mind for sites with real customer data.
 - `query_database` runs as the MySQL user `wprack_read`, which can only read. WPRack makes it the first time. A query is stopped after 5 seconds.
+- `clean_database` is **Clean up database** from the site's menu: it backs up first, and the AI app has to name what to remove. `check_cleanup` only counts.
+- `run_npm_script` runs only scripts that are in a plugin's or theme's `package.json`, or `npm install`. It runs hidden, one job at a time, and the AI app gets its output (`logs\npm\mcp-output.log`). It is stopped after 5 minutes without output or 20 minutes in all. Watchers and dev servers open in a cmd window instead.
 - **Connect** adds one `wprack` entry to the app's own settings for your Windows user, and **Remove** takes it out. Before it changes a settings file, WPRack copies it to `<name>.wprack-backup` next to it. That copy can hold keys, like the file itself.
 - "Connected" means connected from this page. WPRack doesn't notice when you take it out in the app itself.
 - The key is kept in `config\mcp-key.txt`, not in git. After **New key**, click **Connect** again for each app.
@@ -368,7 +371,7 @@ localhost-wp/
 │  ├─ cp-core.ps1             Utilities, status checks
 │  ├─ cp-stack.ps1            Start, stop, reload, PHP & MySQL settings
 │  ├─ cp-sites.ps1            New site, backup, delete
-│  ├─ cp-npm.ps1              npm tab: packages, Node.js, Run in cmd
+│  ├─ cp-npm.ps1              npm tab and MCP: packages, Node.js, running scripts
 │  ├─ cp-reset.ps1            Restore database, Reset site
 │  ├─ cp-transfer.ps1         Export site, Import site
 │  ├─ cp-paths.ps1            Fix paths after the stack folder is renamed or moved

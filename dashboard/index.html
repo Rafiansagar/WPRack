@@ -919,7 +919,7 @@
     export: n => `Exporting ${String(n).split('|')[0]}`, import: n => `Importing ${String(n).split('|')[0]}`,
     restore: n => `Restoring ${String(n).split('|')[0]}`, reset: n => `Resetting ${String(n).split('|')[0]}`,
     'db-clean': n => `Cleaning up ${String(n).split('|')[0]}`,
-    'fix-paths': () => 'Fixing paths', 'auto-backup': () => 'Automatic backup', 'node-get': () => 'Downloading Node.js',
+    'fix-paths': () => 'Fixing paths', 'auto-backup': () => 'Automatic backup', 'node-get': () => 'Downloading Node.js', npm: n => { const [, f, s] = String(n).split('|'); return `Running ${s === '@install' ? 'npm install' : 'npm run ' + s} in ${f}`; },
     'mail-on': () => 'Turning mail catcher on', 'mail-off': () => 'Turning mail catcher off',
   };
 
@@ -1980,7 +1980,7 @@
     const copy = what => `<button class="btn sm" id="mcpCopy-${what}" data-mcp-copy="${what}" aria-label="Copy ${{ url: 'address', key: 'key', setup: 'setup, key included' }[what]}">${ic('copy', 14)}Copy</button>`;
     return `<div class="opt-group"><h3>MCP</h3>
         ${row('s-mcp', 'Turn on MCP', 'Any app on this PC that supports MCP over HTTP can work with your sites. What it reads, such as logs, mail and database rows, goes to that app. Works while WPRack is open; the tray is enough.', `<button class="switch" role="switch" aria-checked="${on}" aria-labelledby="s-mcp" id="mcpSw"></button>`)}
-        ${on ? row('s-mcpWrite', 'Allow changes', 'Create, clone and back up sites. Off: AI apps can only read. Deleting, resetting and restoring are never possible.', `<button class="switch" role="switch" aria-checked="${!!cfg.mcpWrite}" aria-labelledby="s-mcpWrite" id="mcpWriteSw"></button>`) : ''}</div>
+        ${on ? row('s-mcpWrite', 'Allow changes', 'Create, clone and back up sites, clean up databases and run npm scripts. Off: AI apps can only read. Deleting, resetting and restoring are never possible.', `<button class="switch" role="switch" aria-checked="${!!cfg.mcpWrite}" aria-labelledby="s-mcpWrite" id="mcpWriteSw"></button>`) : ''}</div>
       ${on && mcp?.key ? `<div class="opt-group"><h3>Connection</h3>
         ${row('s-mcpUrl', 'Address', `<code>${esc(mcp.url)}</code>`, copy('url'))}
         ${row('s-mcpKey', 'Key', 'Sent as the header <code>Authorization: Bearer &lt;key&gt;</code>. Make a new one if someone else has seen it.', `<span style="display:flex;gap:8px"><button class="btn sm" id="mcpNew">New key</button>${copy('key')}</span>`)}
@@ -1990,7 +1990,7 @@
         ${row('s-mcpOther', 'Another app', "Goes in the app's MCP settings file. Some apps use slightly different names; their MCP docs say which.", copy('setup'))}
         <pre class="mcp-cmd">${esc(mcpJson('••••••••'))}</pre></div>` : ''}
       <div class="opt-group"><h3>What MCP can do</h3>
-        ${(mcp?.tools || []).map(t => `<div class="opt"><span><span class="t">${esc(t.title)}</span><span class="s">${esc(t.about)}</span></span><span class="s">${t.readOnly ? 'Read only' : cfg.mcpWrite ? 'Makes changes' : 'Makes changes, off'}</span></div>`).join('') || '<div class="opt"><span class="skel" style="width:200px"></span></div>'}</div>`;
+        ${(mcp?.tools || []).map(t => `<div class="opt"><span><span class="t">${esc(t.title)}</span><span class="s">${esc(t.about)}</span></span><span class="s">${t.opens ? 'Opens a window' : t.readOnly ? 'Read only' : cfg.mcpWrite ? 'Makes changes' : 'Makes changes, off'}</span></div>`).join('') || '<div class="opt"><span class="skel" style="width:200px"></span></div>'}</div>`;
   }
   function drawMcp() {
     const box = $('#mcpBox'), cfg = state.settings || st()?.settings; if (!box || !cfg) return;

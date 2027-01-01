@@ -27,6 +27,7 @@ switch ($Action) {
     'mail-on'       { Set-MailCatcher $true }
     'mail-off'      { Set-MailCatcher $false }
     'tuning'        { Set-StackTuning $Arg }
+    'npm'           { Invoke-NpmScript $Arg }
     'node-get' {
         Write-Log 'Downloading a portable Node.js into the stack folder...'
         & (Join-Path $script:HelperDir 'get-node.ps1') -Base $script:BASE *>&1 | ForEach-Object {

@@ -61,7 +61,7 @@ function Get-McpView {
         apps  = @(foreach ($k in $script:McpApps.Keys) { [ordered]@{ id = $k; name = $script:McpApps[$k]; connected = $connected[$k] -eq $url } })
         key   = $(if ($on) { Get-McpKey } else { '' })
         last  = $(if ($last.at) { [ordered]@{ client = "$($last.client)"; at = "$($last.at)" } } else { $null })
-        tools = @(foreach ($t in $script:McpTools.Values) { [ordered]@{ title = $t.title; about = $t.about; readOnly = -not $t.write } })
+        tools = @(foreach ($t in $script:McpTools.Values) { [ordered]@{ title = $t.title; about = $t.about; readOnly = -not $t.write; opens = [bool]$t.opens } })
     }
 }
 

@@ -644,6 +644,24 @@ function Get-SiteAdmins([string]$name) {
     foreach ($r in @($rows)) { $login, $display = "$r" -split "`t"; if ($login) { [ordered]@{ login = $login; name = "$display" } } }
 }
 
+# Opens a site's folder in Explorer. Throws when it can't.
+function Open-SiteFolder([string]$name) {
+    $dir = Join-Path $script:SitesDir $name
+    if (-not (Test-Path -LiteralPath $dir)) { throw "Directory not found: $dir" }
+    Start-Process explorer.exe $dir
+    Write-Log "Opened folder sites\$name"
+}
+
+# Opens a site in VS Code: its WordPress root (public\) when there is one, else its folder.
+function Open-SiteCode([string]$name) {
+    if (-not $script:VsCode) { throw 'VS Code not found on this PC.' }
+    $dir = Join-Path $script:SitesDir $name
+    if (Test-Path -LiteralPath (Join-Path $dir 'public')) { $dir = Join-Path $dir 'public' }
+    if (-not (Test-Path -LiteralPath $dir)) { throw "Directory not found: $dir" }
+    Start-Process -FilePath $script:VsCode -ArgumentList "`"$dir`""
+    Write-Log "Opened $($dir.Substring($script:BASE.Length).TrimStart('\')) in VS Code"
+}
+
 # Merges known keys with valid values; anything else is refused.
 function Set-AppSettings($body) {
     $s = Get-AppSettings
@@ -1673,19 +1691,8 @@ function Handle-Request($ctx) {
                 Send-Started $ctx 'delete' $name
                 return
             }
-            $siteDir = Join-Path $script:SitesDir $name
-            if ($act -eq 'open-code') {
-                # The WordPress root (public\) when there is one, else the site folder.
-                $dir = if (Test-Path (Join-Path $siteDir 'public')) { Join-Path $siteDir 'public' } else { $siteDir }
-                $rel = $dir.Substring($script:BASE.Length).TrimStart('\')
-                if (-not $script:VsCode)      { Write-Log 'VS Code not found on this PC.' 'err' }
-                elseif (-not (Test-Path $dir)) { Write-Log "Directory not found: $dir" 'err' }
-                else { Start-Process -FilePath $script:VsCode -ArgumentList "`"$dir`""; Write-Log "Opened $rel in VS Code" }
-                Send-Json $ctx @{ ok = $true }
-                return
-            }
-            if (Test-Path $siteDir) { Start-Process explorer.exe $siteDir; Write-Log "Opened folder sites\$name" }
-            else { Write-Log "Directory not found: $siteDir" 'err' }
+            try { if ($act -eq 'open-code') { Open-SiteCode $name } else { Open-SiteFolder $name } }
+            catch { Write-Log $_.Exception.Message 'err' }
             Send-Json $ctx @{ ok = $true }
             return
         }

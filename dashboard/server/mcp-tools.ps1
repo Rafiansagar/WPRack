@@ -5,7 +5,8 @@
 #
 #  "write" tools start a job that changes something. They are refused until
 #  "Allow changes" is on in Settings > MCP. Delete, reset and restore are left
-#  out on purpose: a wrong call there can't be undone.
+#  out on purpose: a wrong call there can't be undone. "risky" ones tell the AI
+#  app that they can replace or remove something, so it can ask the user.
 #  Everything else only reads, and runs on the web server's own thread, so it
 #  must be quick.
 # ============================================================================
@@ -52,9 +53,9 @@ function Invoke-McpPhp($request) {
 }
 
 # Starts a job the way the dashboard's own buttons do.
-function Start-McpJob([string]$action, [string]$arg, [string]$say) {
+function Start-McpJob([string]$action, [string]$arg, [string]$say, [switch]$NoStack) {
     if (Get-PathMismatch) { throw "This stack folder was moved. Open WPRack and click Fix paths first." }
-    if (-not (Test-Proc 'mysqld')) { throw 'The stack is not running. Start it in WPRack first.' }
+    if (-not $NoStack -and -not (Test-Proc 'mysqld')) { throw 'The stack is not running. Start it in WPRack first.' }
     if (-not (Start-Op $action $arg)) { throw "WPRack is busy with another job ($($shared.Busy)). Check job_status and try again when it has finished." }
     $who = "$((Get-McpLast).client)"
     Write-Log "$(if ($who) { $who } else { 'An AI app' }) asked over MCP: $say."
@@ -63,13 +64,14 @@ function Start-McpJob([string]$action, [string]$arg, [string]$say) {
 
 $script:McpJobNames = @{
     'new-site' = 'create site'; 'clone' = 'clone site'; 'backup' = 'back up site'; 'auto-backup' = 'automatic backup'; 'stop-nobackup' = 'stop'
-    'db-clean' = 'clean up database'; 'node-get' = 'download Node.js'; 'fix-paths' = 'fix paths'
+    'db-clean' = 'clean up database'; 'node-get' = 'download Node.js'; 'fix-paths' = 'fix paths'; 'npm' = 'run npm script'
 }
 # What a job is and which site it is for. A clone's argument is "from|to|...".
 function Get-McpJob([string]$action, [string]$arg) {
     $part = $arg -split '\|'
     $o = [ordered]@{ job = $(if ($script:McpJobNames[$action]) { $script:McpJobNames[$action] } else { $action }) }
     if ($action -eq 'clone') { $o.from = $part[0]; $o.site = $part[1] }
+    elseif ($action -eq 'npm') { $part = $arg -split '\|', 3; $o.site = $part[0]; $o.folder = $part[1]; $o.script = $(if ($part[2] -eq '@install') { 'npm install' } else { $part[2] }) }
     elseif ($action -in 'new-site', 'backup', 'delete', 'export', 'restore', 'reset', 'db-clean') { $o.site = $part[0] }
     return $o
 }
@@ -278,8 +280,8 @@ $script:McpTools = [ordered]@{
 
     job_status = @{
         title       = 'Job status'
-        about       = 'Whether a create, clone or backup is still running, and how it went'
-        description = 'The job WPRack is running now, with its progress, or how the last one ended. Call it after create_site, clone_site or backup_site. result is done or failed.'
+        about       = 'Whether a job started here is still running, and how it went'
+        description = 'The job WPRack is running now, with its progress, or how the last one ended. Call it after create_site, clone_site, backup_site, clean_database or run_npm_script. result is done or failed. For an npm script, output is the end of what it printed.'
         run         = {
             $say = { param($from, $to) @(Get-LogAfter $from | Where-Object { $_.id -le $to } | Select-Object -Last 15 | ForEach-Object { "$($_.msg)".Trim() }) }
             if ($shared.Busy) {
@@ -287,7 +289,8 @@ $script:McpTools = [ordered]@{
                 $pg = if ($shared.Busy -eq 'new-site') { Get-NewSiteProgress $script:opArg } else { $shared.Progress }
                 $o.running = $true
                 if ($pg) { $o.progress = "$($pg.text)"; if ($pg.pct -ge 0) { $o.percent = [int]$pg.pct } }
-                $o.log = & $say $script:opFrom ([int]::MaxValue)
+                $o.log = @(& $say $script:opFrom ([int]::MaxValue))
+                if ($shared.Busy -eq 'npm') { $o.output = @(Get-NpmOutput 10) }
                 return $o
             }
             $l = $script:lastOp
@@ -295,12 +298,162 @@ $script:McpTools = [ordered]@{
             $o = Get-McpJob $l.action $l.arg
             $o.running = $false
             $o.result = if ($l.failed) { 'failed' } else { 'done' }
-            $o.log = & $say $l.from $l.to
+            $o.log = @(& $say $l.from $l.to)
+            if ($l.action -eq 'npm') { $o.output = @(Get-NpmOutput $(if ($l.failed) { 80 } else { 30 })) }
             if (-not $l.failed -and $l.action -in 'new-site', 'clone') {
                 $s = Get-Sites | Where-Object { $_.Name -eq $o.site } | Select-Object -First 1
                 if ($s) { $o.url = Get-McpSiteUrl $s.Name $s.Http }
             }
             $o
+        }
+    }
+
+    open_site = @{
+        title       = 'Open a site'
+        about       = 'Opens the site, its WP admin, its folder or VS Code on your screen'
+        description = "Opens a site on the user's own screen: where = site (in the browser), admin (WP admin in the browser, already logged in), folder (its folder in Explorer) or vscode (its WordPress folder in VS Code). Use it only when the user asks to open something. It returns nothing from what was opened."
+        opens       = $true
+        args        = [ordered]@{
+            site  = $script:McpSiteArg
+            where = @{ type = 'string'; enum = @('site', 'admin', 'folder', 'vscode'); default = 'site'; description = 'What to open.' }
+            user  = @{ type = 'string'; description = 'Only with admin: the username of an administrator to log in as. Leave out for the first administrator.' }
+        }
+        required    = @('site')
+        run         = {
+            param($a)
+            Assert-McpSite $a.site
+            if ($a.user -and $a.where -ne 'admin') { throw "'user' goes only with where = admin." }
+            $o = [ordered]@{ opened = $a.where; site = $a.site }
+            if ($a.where -eq 'folder') { Open-SiteFolder $a.site; return $o }
+            if ($a.where -eq 'vscode') { Open-SiteCode $a.site; return $o }
+
+            $row = Get-SiteRows | Where-Object { $_.name -eq $a.site } | Select-Object -First 1
+            if ($row.server -ne 'live') { throw "$($a.site) is $($row.server), so it can't be opened in the browser. Start the stack in WPRack, or enable the site there." }
+            $url = Get-McpSiteUrl $a.site $row.port
+            if ($a.where -eq 'site') { Open-Url $url; $o.url = $url; return $o }
+
+            if (-not (Test-Proc 'mysqld')) { throw 'MySQL is not running. Start the stack in WPRack first.' }
+            if (-not (Get-AppSettings).adminLogin) {
+                if ($a.user) { throw 'One-click login is off in WPRack, Settings > General, so a user cannot be chosen.' }
+                Open-Url "$($url)wp-admin/"
+                $o.note = 'One-click login is off in WPRack, Settings > General, so the login page was opened.'
+                return $o
+            }
+            $admins = @(Get-SiteAdmins $a.site | ForEach-Object { $_.login })
+            if (-not $admins) { throw "No administrator was found in $($a.site). If WordPress isn't installed yet, open the site itself (where = site) to install it." }
+            if ($a.user -and $admins -notcontains $a.user) { throw "'$($a.user)' isn't an administrator of $($a.site). Administrators: $($admins -join ', ')." }
+            # The address holds a one-time login code, so it goes to the browser only, never to the AI app.
+            Open-Url (New-AdminLoginUrl $a.site $a.user)
+            $o.loggedInAs = if ($a.user) { $a.user } else { $admins[0] }
+            $o
+        }
+    }
+
+    check_cleanup = @{
+        title       = 'Check database cleanup'
+        about       = 'Counts what a database cleanup would remove'
+        description = "Counts the leftovers in a site's database that clean_database can remove: revisions (by how many of the latest are kept per post), auto-drafts, trash, spam comments, orphaned meta rows and expired transients, and how many MB optimizing could free. Changes nothing. Call it before clean_database. On a big database the first answer can be pending; call it again after a few seconds."
+        args        = [ordered]@{ site = $script:McpSiteArg }
+        required    = @('site')
+        run         = {
+            param($a)
+            Assert-McpSite $a.site
+            if (-not (Test-Proc 'mysqld')) { throw 'MySQL is not running. Start the stack in WPRack first.' }
+            # Counted in the background; most databases are done within this wait.
+            for ($n = 0; $n -lt 15; $n++) { $i = Get-DbCleanInfo $a.site; if (-not $i.pending) { break }; Start-Sleep -Milliseconds 200 }
+            if ($i.pending) { return [ordered]@{ pending = $true; next = 'Still counting. Call check_cleanup again in a few seconds.' } }
+            if ($i.error -match '^no \S+ table') { throw "WordPress isn't installed in this site's database yet, so there is nothing to clean up." }
+            if ($i.error) { throw $i.error }
+            $c = $i.counts
+            [ordered]@{
+                revisionsRemovedWhenKeeping = $c.revisions
+                autodrafts = $c.autodrafts; trash = $c.trash; spam = $c.spam; orphans = $c.orphans; transients = $c.transients
+                optimizeFreesMB = [Math]::Round([double]$c.reclaim / 1MB, 1)
+            }
+        }
+    }
+
+    clean_database = @{
+        title       = 'Clean up a database'
+        about       = 'Removes revisions, trash, spam and other leftovers, after a backup'
+        description = "Removes WordPress leftovers from a site's database and can optimize its tables, the same as Clean up database in WPRack. Backs the database up first and changes nothing if that fails. Call check_cleanup first, show the user the counts, and clean only what they agree to: trash can hold posts they still want. Starts a job; follow it with job_status."
+        write       = $true
+        risky       = $true
+        args        = [ordered]@{
+            site           = $script:McpSiteArg
+            items          = @{ type = 'array'; items = @{ type = 'string'; enum = $script:DbCleanItems }; minItems = 1; description = 'What to remove. orphans is post, comment and term meta whose owner is gone; transients is only expired ones.' }
+            keep_revisions = @{ type = 'integer'; minimum = 0; maximum = 10; enum = @(0, 1, 3, 5, 10); default = 3; description = 'With revisions: how many of the latest to keep per post.' }
+            optimize       = @{ type = 'boolean'; default = $true; description = 'true: rebuild tables at their real size afterwards.' }
+        }
+        required    = @('site', 'items')
+        run         = {
+            param($a)
+            Assert-McpSite $a.site
+            $r = Start-McpJob 'db-clean' "$($a.site)|$($a.items -join ',')|$($a.keep_revisions)|$(if ($a.optimize) { '1' } else { '0' })" "clean up the database of $($a.site) ($($a.items -join ', '))"
+            $script:DbCount.Remove($a.site)   # counts change after this
+            $r
+        }
+    }
+
+    list_npm_scripts = @{
+        title       = 'npm scripts'
+        about       = "The npm scripts of a site's plugins and themes"
+        description = "The plugins and themes of a site that have a package.json, each with its folder, title, version, whether node_modules is installed, and its npm scripts with the command behind each. Call it before run_npm_script. If the user didn't say which site, plugin or theme, or script, or more than one fits (such as a free and a Pro version), ask them instead of guessing."
+        args        = [ordered]@{ site = $script:McpSiteArg }
+        required    = @('site')
+        run         = {
+            param($a)
+            Assert-McpSite $a.site
+            $node = Get-NodeInfo
+            [ordered]@{
+                node     = $(if ($node.source) { "Node.js $($node.node), npm $($node.npm)" } else { 'missing: the user can download it on the npm tab of the site in WPRack' })
+                packages = @(Get-NpmPackages $a.site | ForEach-Object {
+                    $pkg = $_
+                    $o = [ordered]@{ folder = $pkg.folder; title = $pkg.title; version = $pkg.version; nodeModulesInstalled = $pkg.nodeModules }
+                    if ($pkg.lock -in 'yarn', 'pnpm') { $o.note = "It has a $($pkg.lock) lock file, so it is meant to be installed with $($pkg.lock), not npm." }
+                    if ($pkg.error) { $o.error = $pkg.error }
+                    $o.scripts = @($pkg.scripts | ForEach-Object {
+                        $s = [ordered]@{ name = $_.name; command = Limit-McpText $_.cmd 300 }
+                        if (Test-NpmWatch $pkg $_.name) { $s.keepsRunning = $true }
+                        $s
+                    })
+                    $o
+                })
+            }
+        }
+    }
+
+    run_npm_script = @{
+        title       = 'Run an npm script'
+        about       = "Runs one of a plugin's or theme's own scripts, or npm install"
+        description = "Runs one npm script of a plugin or theme, or npm install, in its folder. Only scripts that list_npm_scripts shows. Scripts change files: a build replaces the built assets, and a bundle usually replaces the zip. Starts a job; follow it with job_status, which also gives the output. A script marked keepsRunning (a watcher or dev server) opens in a window on the user's screen instead, and its output can't be read here."
+        write       = $true
+        risky       = $true
+        online      = $true
+        args        = [ordered]@{
+            site   = $script:McpSiteArg
+            folder = @{ type = 'string'; description = 'The folder from list_npm_scripts, such as plugins/my-plugin.' }
+            script = @{ type = 'string'; description = 'The name of the script, such as build, or "npm install" to install its packages.' }
+        }
+        required    = @('site', 'folder', 'script')
+        run         = {
+            param($a)
+            Assert-McpSite $a.site
+            if (-not (Get-NodeInfo).source) { throw "Node.js is missing. Ask the user to open the site's npm tab in WPRack and click Download Node.js." }
+            $all = @(Get-NpmPackages $a.site)
+            $pkg = $all | Where-Object { $_.folder -eq $a.folder } | Select-Object -First 1
+            if (-not $pkg) { throw "There is no '$($a.folder)' with a package.json in $($a.site). Folders: $(($all | ForEach-Object { $_.folder }) -join ', ')." }
+            $install = $a.script -eq 'npm install'
+            if (-not $install -and @($pkg.scripts | ForEach-Object { $_.name }) -cnotcontains $a.script) { throw "$($pkg.folder) has no script named '$($a.script)'. Scripts: $(($pkg.scripts | ForEach-Object { $_.name }) -join ', ')." }
+            $say = "run $(if ($install) { 'npm install' } else { "npm run $($a.script)" }) in $($a.site)/$($pkg.folder)"
+            if (-not $install -and (Test-NpmWatch $pkg $a.script)) {
+                if (Get-PathMismatch) { throw 'This stack folder was moved. Open WPRack and click Fix paths first.' }
+                Open-NpmTerminal $a.site $pkg.folder $a.script
+                $who = "$((Get-McpLast).client)"
+                Write-Log "$(if ($who) { $who } else { 'An AI app' }) asked over MCP: $say (in a window)."
+                return [ordered]@{ opened = $say; next = 'It keeps running in a cmd window on the user''s screen until they close it. Its output and result are not available here, and job_status does not follow it.' }
+            }
+            Start-McpJob 'npm' "$($a.site)|$($pkg.folder)|$(if ($install) { '@install' } else { $a.script })" $say -NoStack
         }
     }
 
@@ -369,7 +522,7 @@ function Get-McpToolList {
             title       = $t.title
             description = $t.description
             inputSchema = $schema
-            annotations = [ordered]@{ readOnlyHint = -not $t.write; destructiveHint = $false; openWorldHint = $false }
+            annotations = [ordered]@{ readOnlyHint = -not $t.write; destructiveHint = [bool]$t.risky; openWorldHint = [bool]$t.online }
         }
     }
 }
@@ -384,7 +537,7 @@ function Read-McpArgs($tool, $given) {
         }
     }
     foreach ($k in $known) {
-        $s = $tool.args[$k]; $v = if ($given) { $given.$k } else { $null }
+        $s = $tool.args[$k]; $v = if ($given) { , $given.$k } else { $null }   # the comma keeps a list of one a list
         if ($null -eq $v -or ($v -is [string] -and -not $v.Trim())) {
             if ($tool.required -contains $k) { throw "'$k' is needed." }
             $out[$k] = $s.default
@@ -392,6 +545,11 @@ function Read-McpArgs($tool, $given) {
         }
         switch ($s.type) {
             'string'  { if ($v -isnot [string]) { throw "'$k' must be text." } }
+            'array'   {
+                if ($v -isnot [array] -or -not $v.Count) { throw "'$k' must be a list with at least one of: $($s.items.enum -join ', ')." }
+                foreach ($x in $v) { if ($s.items.enum -cnotcontains $x) { throw "'$k' can only have: $($s.items.enum -join ', ')." } }
+                $v = @($v | Select-Object -Unique)
+            }
             'boolean' { if ($v -isnot [bool]) { throw "'$k' must be true or false." } }
             'integer' {
                 if ($v -isnot [int] -and $v -isnot [long] -or $v -lt $s.minimum -or $v -gt $s.maximum) { throw "'$k' must be a whole number from $($s.minimum) to $($s.maximum)." }
